@@ -1,4 +1,6 @@
 from datetime import datetime
+from collections import Counter
+from app.services.ai_resume import source_lines
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -43,6 +45,8 @@ def snapshots(db,user,app,profile,job):
         raise HTTPException(409,"Prepare a draft using the current approved resume first")
     if not draft.version_name.startswith("AI review | "):
         raise HTTPException(409,"Create a full resume draft before approving")
+    if Counter(source_lines(draft.tailored_text)) != Counter(source_lines(primary[0].extracted_text)):
+        raise HTTPException(409,"Approved primary resume changed; regenerate the full draft")
     return digest(draft.id,draft.tailored_text,primary[0].extracted_text),digest(job.id,job.title,job.company,job.location,job.remote,job.salary,job.url,job.description)
 
 @router.get("/{application_id}")
