@@ -13,6 +13,7 @@ export default function CareerAssistant(){
   const [queue,setQueue]=useState<Queue|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
   const [floor,setFloor]=useState(70);
   const [filter,setFilter]=useState("all");
   useEffect(()=>{let active=true;api("/api/profiles").then((data:Profile[])=>{if(active){setProfiles(data);setProfile(data[0]?.id||0)}}).catch((e:Error)=>{if(active)setError(e.message)});return()=>{active=false}},[]);
@@ -23,6 +24,12 @@ export default function CareerAssistant(){
     finally{setBusy(false)}
   }
   useEffect(()=>{if(profile)void load(profile,floor)},[profile,floor]);
+  async function enableDaily(){
+    setBusy(true);setError("");setNotice("");
+    try{const result=await api("/api/career-assistant/daily-searches/"+profile,{method:"POST"});setNotice(result.searches.length+" daily searches configured. Timing follows automation preferences.")}
+    catch(e){setError(e instanceof Error?e.message:"Unable to configure searches")}
+    finally{setBusy(false)}
+  }
   async function prepare(job:Job){
     setBusy(true);setError("");
     try{await api("/api/career-assistant/prepare/"+profile+"/"+job.job_id,{method:"POST"});await load(profile,floor)}
@@ -43,8 +50,10 @@ export default function CareerAssistant(){
         <label>Minimum match <select value={floor} disabled={busy} onChange={e=>setFloor(Number(e.target.value))}>{[0,55,70,85].map(n=><option key={n} value={n}>{n}%</option>)}</select></label>
         <label>Work arrangement <select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All</option><option value="remote">Remote</option><option value="local">Non-remote</option></select></label>
         <button className="button" disabled={busy||!profile} onClick={()=>load(profile,floor)}>Refresh matches</button>
+        <button className="button secondary" disabled={busy||!profile} onClick={enableDaily}>Enable daily searches</button>
       </div>
       {error&&<p role="alert">{error}</p>}
+      {notice&&<p role="status">{notice}</p>}
       {busy&&<p role="status">Working…</p>}
       {queue&&<><p>Salary floor: {queue.salary_floor?"$"+queue.salary_floor.toLocaleString():"Not configured"} · {items.length} stored matches</p>
         {!queue.primary_resume_ready&&<p>Upload and designate one approved master resume before preparing drafts.</p>}
