@@ -5,6 +5,8 @@ from sqlalchemy.exc import IntegrityError
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.user import User
+from app.models.automation import SavedSearch
+from app.services.assistant_policy import salary_status
 from app.models.profile import CareerProfile
 from app.models.resume import Resume
 from app.models.job import Job, JobMatch
@@ -61,6 +63,8 @@ def prepare(profile_id: int, job_id: int, user: User = Depends(get_current_user)
     job, match = row
     if not job.active or job.verification_status in {"closed", "invalid_url", "expired", "stale"}:
         raise HTTPException(409, "Job is no longer active")
+    if salary_status(job.salary, profile.salary_min or 0) == "below_floor":
+        raise HTTPException(409, "Disclosed salary is below your configured floor")
     resumes = db.query(Resume).filter(Resume.profile_id == profile.id, Resume.is_primary.is_(True)).all()
     if len(resumes) != 1 or not resumes[0].extracted_text.strip():
         raise HTTPException(409, "Set one approved primary resume with extracted text first")
@@ -84,3 +88,37 @@ def prepare(profile_id: int, job_id: int, user: User = Depends(get_current_user)
         raise HTTPException(409, "Application already tracked; refresh the queue")
     return {"application_id": application.id, "tailoring_id": application.tailoring_id,
             "status": "wishlist", "already_tracked": False}
+
+@router.post("/daily-searches/{profile_id}")
+def configure_daily_searches(profile_id: int, user: User = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    profile = owned_profile(db, user, profile_id, lock=True)
+    titles = list(dict.fromkeys(t.strip() for t in (profile.target_titles or []) if isinstance(t,str) and t.strip()))
+    if not titles or not (profile.home_location or "").strip():
+        raise HTTPException(409, "Set target job titles and home location in the career profile first")
+    if not profile.salary_min:
+        raise HTTPException(409, "Set your minimum annual salary in the career profile first")
+    specs = [("Career assistant: local", profile.home_location.strip())]
+    if profile.remote_preferred:
+        specs.append(("Career assistant: remote", "Remote"))
+    results = []
+    for name, location in specs:
+        search = db.query(SavedSearch).filter(SavedSearch.user_id == user.id,
+            SavedSearch.profile_id == profile.id, SavedSearch.name == name).first()
+        if not search:
+            search = SavedSearch(user_id=user.id, profile_id=profile.id, name=name)
+            db.add(search)
+        search.titles = titles
+        search.location = location
+        search.minimum_score = 0
+        search.cadence = "daily"
+        search.active = True
+        search.use_catalog = search.use_remotive = search.use_jsearch = True
+        db.flush()
+        results.append({"id":search.id, "name":search.name, "location":search.location})
+    if not profile.remote_preferred:
+        db.query(SavedSearch).filter(SavedSearch.user_id == user.id,
+            SavedSearch.profile_id == profile.id,
+            SavedSearch.name == "Career assistant: remote").update({"active":False})
+    db.commit()
+    return {"searches":results, "cadence":"daily", "note":"Runs on the existing scheduler; actual timing follows your automation preferences."}
