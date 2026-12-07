@@ -51,3 +51,6 @@ app.include_router(enterprise.router)
 
 from app.api.routes import career_assistant
 app.include_router(career_assistant.router)
+
+from app.api.routes import submissions
+app.include_router(submissions.router)
