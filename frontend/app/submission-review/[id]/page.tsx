@@ -1,0 +1,38 @@
+"use client";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useEffect,useState } from "react";
+import { api } from "@/lib/api";
+type Review={state:string;application_status:string;company:string;title:string;location:string;salary:string;salary_floor:number|null;employer_url:string|null;confirmed_base_salary:number|null;confirmation_reference:string|null};
+export default function SubmissionReview(){
+ const {id}=useParams<{id:string}>();
+ const [data,setData]=useState<Review|null>(null);
+ const [salary,setSalary]=useState("");
+ const [reviewed,setReviewed]=useState(false);
+ const [reference,setReference]=useState("");
+ const [submitted,setSubmitted]=useState(false);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState("");
+ async function load(){const r=await api("/api/submission-review/"+id);setData(r);setSalary(r.confirmed_base_salary?String(r.confirmed_base_salary):"")}
+ useEffect(()=>{if(id)load().catch(e=>setError(e.message))},[id]);
+ async function act(kind:"approve"|"receipt"){
+  setBusy(true);setError("");
+  try{await api("/api/submission-review/"+id+"/"+kind,{method:"POST",body:JSON.stringify(kind==="approve"?{confirmed_base_salary:Number(salary),reviewed}:{confirmation_reference:reference,submitted})});await load()}
+  catch(e){setError(e instanceof Error?e.message:"Request failed")}
+  finally{setBusy(false)}
+ }
+ return <main><Link href="/career-assistant">Back to assistant</Link><h1>Application submission review</h1>
+ {error&&<p role="alert">{error}</p>}
+ {!data&&!error&&<p>Loading…</p>}
+ {data&&<section className="executive-panel"><h2>{data.title}</h2><p>{data.company} · {data.location}</p>
+ <p>Published salary: {data.salary||"Not disclosed"} · Minimum: {data.salary_floor?"$"+data.salary_floor.toLocaleString():"Not configured"}</p>
+ {data.state==="user_confirmed"?<><h3>Submission reported by you</h3><p>Confirmation reference: {data.confirmation_reference}</p><p>Not independently verified by employer integration.</p></>:
+ data.application_status!=="wishlist"?<p>Already tracked as {data.application_status}. No additional submission requested.</p>:
+ <>{data.state!=="ready"&&<><label>Verified annual base salary (USD)<input type="number" min={data.salary_floor||1} value={salary} onChange={e=>setSalary(e.target.value)}/></label>
+ <label><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/> I reviewed the current full resume, verified the employer and live opening, confirmed work location eligibility and base salary.</label>
+ <button className="button" disabled={busy||!reviewed||!data.salary_floor||!Number.isInteger(Number(salary))||Number(salary)<data.salary_floor} onClick={()=>act("approve")}>Approve for manual submission</button></>}
+ {data.employer_url&&<p><a className="button secondary" href={data.employer_url} target="_blank" rel="noopener noreferrer">Open employer posting</a></p>}
+ {data.state==="ready"&&<><h3>Ready for manual submission</h3><p>Complete the employer form yourself. Do not enter a confirmation until the employer acknowledges submission.</p><label>Employer confirmation reference<input value={reference} maxLength={500} onChange={e=>setReference(e.target.value)}/></label><label><input type="checkbox" checked={submitted} onChange={e=>setSubmitted(e.target.checked)}/> I submitted the application and received confirmation.</label><button className="button" disabled={busy||!submitted||reference.trim().length<5} onClick={()=>act("receipt")}>Record confirmed submission</button></>}
+ </>}</section>}
+ </main>
+}
