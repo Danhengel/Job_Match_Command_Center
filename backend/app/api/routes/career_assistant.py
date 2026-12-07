@@ -1,5 +1,13 @@
 """Authenticated, review-first career workflow."""
+import os
+from io import BytesIO
+from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import SimpleDocTemplate, Paragraph
+from app.services.ai_resume import configured, create_ai_draft, DraftError
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.core.security import get_current_user
@@ -43,8 +51,10 @@ def queue(profile_id: int, score_floor: int = Query(70, ge=0, le=100),
             "location": job.location, "remote": job.remote, "salary": job.salary,
             "score": match.score, "state": state, "freshness": job.verification_status,
             "url": job.url, "application_id": existing.id if existing else None,
-            "tailoring_id": existing.tailoring_id if existing else None})
+            "tailoring_id": existing.tailoring_id if existing else None,
+            "application_status": existing.status if existing else None})
     return {"profile_id": profile.id, "salary_floor": profile.salary_min,
+            "ai_enabled": ai_allowed(user),
             "primary_resume_ready": len(resumes) == 1 and bool(resumes[0].extracted_text.strip()),
             "items": items}
 
@@ -122,3 +132,66 @@ def configure_daily_searches(profile_id: int, user: User = Depends(get_current_u
             SavedSearch.name == "Career assistant: remote").update({"active":False})
     db.commit()
     return {"searches":results, "cadence":"daily", "note":"Runs on the existing scheduler; actual timing follows your automation preferences."}
+
+def ai_allowed(user):
+    # Disable paid AI requests unless explicitly configured for one account.
+    return configured() and os.getenv("CAREER_AI_OWNER_ID") == str(user.id)
+
+@router.post("/ai-draft/{profile_id}/{job_id}")
+def ai_draft(profile_id: int, job_id: int, user: User = Depends(get_current_user),
+             db: Session = Depends(get_db)):
+    if not ai_allowed(user):
+        raise HTTPException(503, "AI drafting is not enabled for this account")
+    profile = owned_profile(db, user, profile_id, lock=True)
+    row = db.query(Job, JobMatch).join(JobMatch, JobMatch.job_id == Job.id).filter(
+        Job.id == job_id, JobMatch.profile_id == profile.id).first()
+    if not row:
+        raise HTTPException(404, "Matched job not found")
+    job, match = row
+    if not job.active or job.verification_status in {"closed","expired","invalid_url","stale"}:
+        raise HTTPException(409, "Job no longer active")
+    if salary_status(job.salary, profile.salary_min or 0) == "below_floor":
+        raise HTTPException(409, "Salary below configured floor")
+    application = db.query(Application).filter(Application.user_id == user.id,
+        Application.job_id == job_id).first()
+    if not application or application.profile_id != profile.id or application.status != "wishlist":
+        raise HTTPException(409, "Prepare a review draft for this profile first")
+    resumes = db.query(Resume).filter(Resume.profile_id == profile.id, Resume.is_primary.is_(True)).all()
+    if len(resumes) != 1 or not resumes[0].extracted_text.strip():
+        raise HTTPException(409, "Set one approved primary resume first")
+    resume = resumes[0]
+    old = db.query(TailoredResume).filter(TailoredResume.user_id == user.id,
+        TailoredResume.id == application.tailoring_id, TailoredResume.resume_id == resume.id).first()
+    if old and old.version_name.startswith("AI review | "):
+        return {"tailoring_id":old.id,"status":"wishlist","reused":True}
+    try:
+        draft_text = create_ai_draft(resume.extracted_text, job.title, job.company, job.description)
+    except DraftError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    draft = TailoredResume(user_id=user.id, profile_id=profile.id, resume_id=resume.id,
+        job_id=job.id, version_name=("AI review | "+job.company+" - "+job.title)[:255],
+        professional_summary="", tailored_text=draft_text, ats_score=0,
+        selected_evidence=[], matched_keywords=[], missing_keywords=[],
+        recommendations=["Review extracted line breaks, formatting and bullet order against the approved resume."],
+        cover_letter=old.cover_letter if old else "")
+    db.add(draft)
+    db.flush()
+    application.tailoring_id = draft.id
+    db.commit()
+    return {"tailoring_id":draft.id,"status":"wishlist","reused":False}
+
+@router.get("/ai-draft/{tailoring_id}/download.pdf")
+def full_draft_pdf(tailoring_id:int, user:User=Depends(get_current_user), db:Session=Depends(get_db)):
+    draft=db.query(TailoredResume).filter(TailoredResume.id==tailoring_id,
+        TailoredResume.user_id==user.id).first()
+    if not draft or not draft.version_name.startswith("AI review | "):
+        raise HTTPException(404,"Full resume review draft not found")
+    styles=getSampleStyleSheet()
+    style=styles["BodyText"]
+    style.fontSize=10
+    style.leading=13
+    stream=BytesIO()
+    story=[Paragraph(escape(line),style) for line in draft.tailored_text.splitlines() if line.strip()]
+    SimpleDocTemplate(stream,pagesize=letter,rightMargin=48,leftMargin=48,topMargin=42,bottomMargin=42).build(story)
+    return Response(stream.getvalue(),media_type="application/pdf",
+        headers={"Content-Disposition":f'attachment; filename="resume-review-{tailoring_id}.pdf"'})
