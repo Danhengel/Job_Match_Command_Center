@@ -14,7 +14,7 @@ def command_intent(message):
     if re.search(r"\b(interviews?|interviewing)\b",q): return "interviews"
     if re.search(r"\b(follow ups?|followups?|follow up|recruiters?|responses?|replies)\b",q): return "followups"
     if re.search(r"\b(applications?|applied|apply|submitted|submissions?)\b",q): return "applications"
-    if re.search(r"\b(saved searches|daily search|search status|automation|scheduled searches)\b",q): return "searches"
+    if re.search(r"\b(saved searches|daily searches|daily search|search status|automation|scheduled searches)\b",q): return "searches"
     if re.search(r"\b(remote|work from home)\b",q): return "remote_matches"
     if re.search(r"\b(local|tampa|hybrid|nearby)\b",q): return "local_matches"
     if re.search(r"\b(jobs?|matches|positions?|opportunities|roles?)\b",q): return "matches"
