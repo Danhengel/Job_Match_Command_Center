@@ -38,6 +38,10 @@ def queue(profile_id: int, score_floor: int = Query(70, ge=0, le=100),
     profile = owned_profile(db, user, profile_id)
     resumes = db.query(Resume).filter(Resume.profile_id == profile.id, Resume.is_primary.is_(True)).all()
     tracked = {a.job_id: a for a in db.query(Application).filter(Application.user_id == user.id).all()}
+    full_drafts = {d.id for d in db.query(TailoredResume).filter(
+        TailoredResume.user_id == user.id, TailoredResume.profile_id == profile.id,
+        TailoredResume.version_name.startswith("AI review | "),
+        TailoredResume.ats_score == 0).all()}
     rows = db.query(Job, JobMatch).join(JobMatch, JobMatch.job_id == Job.id).filter(
         JobMatch.profile_id == profile.id, JobMatch.score >= score_floor
     ).order_by(JobMatch.score.desc(), Job.id.desc()).all()
@@ -52,7 +56,8 @@ def queue(profile_id: int, score_floor: int = Query(70, ge=0, le=100),
             "score": match.score, "state": state, "freshness": job.verification_status,
             "url": job.url, "application_id": existing.id if existing else None,
             "tailoring_id": existing.tailoring_id if existing else None,
-            "application_status": existing.status if existing else None})
+            "application_status": existing.status if existing else None,
+            "full_draft": bool(existing and existing.tailoring_id in full_drafts)})
     return {"profile_id": profile.id, "salary_floor": profile.salary_min,
             "ai_enabled": ai_allowed(user),
             "primary_resume_ready": len(resumes) == 1 and bool(resumes[0].extracted_text.strip()),
