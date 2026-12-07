@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { api, downloadApi } from "@/lib/api";
 
 type Profile = { id: number; name: string };
-type Job = {job_id:number; title:string; company:string; location:string; remote:boolean; salary:string; score:number; state:string; freshness:string; application_id:number|null; tailoring_id:number|null};
-type Queue = {salary_floor:number|null; primary_resume_ready:boolean; items:Job[]};
+type Job = {job_id:number; title:string; company:string; location:string; remote:boolean; salary:string; score:number; state:string; freshness:string; application_id:number|null; tailoring_id:number|null; application_status:string|null; full_draft:boolean};
+type Queue = {salary_floor:number|null; primary_resume_ready:boolean; ai_enabled:boolean; items:Job[]};
 const labels: Record<string,string> = {tracked:"Already tracked",closed:"Closed or stale",below_floor:"Below salary floor",verify_salary:"Verify base salary",review_location_and_opening:"Review location and opening"};
 export default function CareerAssistant(){
   const [profiles,setProfiles]=useState<Profile[]>([]);
@@ -36,8 +36,14 @@ export default function CareerAssistant(){
     catch(e){setError(e instanceof Error?e.message:"Unable to prepare draft")}
     finally{setBusy(false)}
   }
-  async function download(id:number){
-    try{await downloadApi("/api/tailoring/"+id+"/download.pdf","review-draft-"+id+".pdf")}
+  async function generateAI(job:Job){
+    setBusy(true);setError("");setNotice("");
+    try{await api("/api/career-assistant/ai-draft/"+profile+"/"+job.job_id,{method:"POST"});await load(profile,floor);setNotice("Full resume review draft saved. No application submitted.")}
+    catch(e){setError(e instanceof Error?e.message:"AI draft failed")}
+    finally{setBusy(false)}
+  }
+  async function download(id:number, full:boolean){
+    try{await downloadApi((full?"/api/career-assistant/ai-draft/":"/api/tailoring/")+id+"/download.pdf","review-draft-"+id+".pdf")}
     catch(e){setError(e instanceof Error?e.message:"Unable to download draft")}
   }
   const items=queue?.items.filter(j=>filter==="all"|| (filter==="remote"?j.remote:!j.remote))||[];
@@ -57,6 +63,7 @@ export default function CareerAssistant(){
       {busy&&<p role="status">Working…</p>}
       {queue&&<><p>Salary floor: {queue.salary_floor?"$"+queue.salary_floor.toLocaleString():"Not configured"} · {items.length} stored matches</p>
         {!queue.primary_resume_ready&&<p>Upload and designate one approved master resume before preparing drafts.</p>}
+        <p>{queue.ai_enabled?"AI drafting is enabled. Selecting AI draft sends your approved resume text and the job description to OpenAI for relevance-based bullet ordering. Review the result before use.":"AI drafting is not configured for this account."}</p>
         <p>Salary and location information may be incomplete. Confirm base compensation, eligibility and job availability before submitting.</p>
         {items.length===0&&<p>No matching stored jobs. Run a job search first.</p>}
         {items.map(job=><article key={job.job_id} className="executive-panel">
@@ -64,7 +71,8 @@ export default function CareerAssistant(){
           <p>{job.score}% match · {labels[job.state]||job.state} · {job.salary||"Salary not disclosed"}</p>
           <p>Opening status: {job.freshness||"Unverified"}</p>
           <div className="row wrap">{job.application_id?<Link className="button secondary" href="/applications">Tracked opportunity</Link>:<button className="button" disabled={busy||!queue.primary_resume_ready||["closed","below_floor"].includes(job.state)} onClick={()=>prepare(job)}>Prepare review draft</button>}
-          {job.tailoring_id&&<button className="button secondary" onClick={()=>download(job.tailoring_id!)}>Download review PDF</button>}</div>
+          {queue.ai_enabled&&queue.primary_resume_ready&&job.application_status==="wishlist"&&!job.full_draft&&<button className="button" disabled={busy} onClick={()=>generateAI(job)}>Create AI resume draft</button>}
+          {job.tailoring_id&&<button className="button secondary" onClick={()=>download(job.tailoring_id!,job.full_draft)}>{job.full_draft?"Download full resume draft":"Download review PDF"}</button>}</div>
         </article>)}</>}
     </section>
   </main>
