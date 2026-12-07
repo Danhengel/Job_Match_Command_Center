@@ -14,3 +14,5 @@ from app.models.automation import SavedSearch, Notification, AutomationRun
 from app.models.recruiting import RecruiterContact, InterviewEvent, SalaryPlan
 
 from app.models.enterprise import CommandCenterSnapshot, CareerPageWatch, PackageExport
+
+from app.models.submission import SubmissionReview
