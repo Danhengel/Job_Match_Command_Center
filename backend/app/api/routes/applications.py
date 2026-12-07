@@ -50,7 +50,17 @@ def create_application(body: ApplicationCreate, user: User = Depends(get_current
     profile=db.query(CareerProfile).filter(CareerProfile.id==body.profile_id, CareerProfile.user_id==user.id).first()
     job=db.query(Job).filter(Job.id==body.job_id).first()
     if not profile or not job: raise HTTPException(404, "Profile or job not found")
+    if body.status not in VALID_STATUSES:
+        raise HTTPException(400, "Invalid status")
+    if body.tailoring_id is not None:
+        draft = db.query(TailoredResume).filter(
+            TailoredResume.id == body.tailoring_id, TailoredResume.user_id == user.id,
+            TailoredResume.profile_id == profile.id, TailoredResume.job_id == job.id).first()
+        if not draft:
+            raise HTTPException(404, "Tailored resume not found for this opportunity")
     app=db.query(Application).filter(Application.user_id==user.id, Application.job_id==job.id).first()
+    if app and app.profile_id != profile.id:
+        raise HTTPException(409, "Opportunity already tracked under another profile")
     if not app:
         app=Application(user_id=user.id, profile_id=profile.id, job_id=job.id, tailoring_id=body.tailoring_id, status=body.status)
         if body.status=="applied": app.applied_at=datetime.utcnow()
@@ -81,7 +91,7 @@ def read_application(application_id: int, user: User = Depends(get_current_user)
     app=_owned(db,user.id,application_id); job=db.query(Job).filter(Job.id==app.job_id).first()
     match=db.query(JobMatch).filter(JobMatch.profile_id==app.profile_id, JobMatch.job_id==job.id).first()
     prep=db.query(InterviewPrep).filter(InterviewPrep.application_id==app.id).first()
-    tailoring=db.query(TailoredResume).filter(TailoredResume.id==app.tailoring_id).first() if app.tailoring_id else None
+    tailoring=db.query(TailoredResume).filter(TailoredResume.id==app.tailoring_id, TailoredResume.user_id==user.id, TailoredResume.profile_id==app.profile_id, TailoredResume.job_id==app.job_id).first() if app.tailoring_id else None
     return {**_serialize(app,job,match), "tailoring": None if not tailoring else {"id":tailoring.id,"version_name":tailoring.version_name,"ats_score":tailoring.ats_score,"cover_letter":tailoring.cover_letter}, "interview_prep": None if not prep else {"id":prep.id,"opening_statement":prep.opening_statement,"questions":prep.questions or [],"star_prompts":prep.star_prompts or [],"questions_to_ask":prep.questions_to_ask or [],"negotiation_points":prep.negotiation_points or [],"thank_you_email":prep.thank_you_email}}
 
 
@@ -89,7 +99,7 @@ def read_application(application_id: int, user: User = Depends(get_current_user)
 def generate_interview_prep(application_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     app=_owned(db,user.id,application_id); job=db.query(Job).filter(Job.id==app.job_id).first(); profile=db.query(CareerProfile).filter(CareerProfile.id==app.profile_id).first()
     match=db.query(JobMatch).filter(JobMatch.profile_id==app.profile_id, JobMatch.job_id==job.id).first()
-    tailoring=db.query(TailoredResume).filter(TailoredResume.id==app.tailoring_id).first() if app.tailoring_id else None
+    tailoring=db.query(TailoredResume).filter(TailoredResume.id==app.tailoring_id, TailoredResume.user_id==user.id, TailoredResume.profile_id==app.profile_id, TailoredResume.job_id==app.job_id).first() if app.tailoring_id else None
     data=build_interview_prep(profile.name, job, match, tailoring.selected_evidence if tailoring else [])
     prep=db.query(InterviewPrep).filter(InterviewPrep.application_id==app.id).first()
     if not prep: prep=InterviewPrep(user_id=user.id, application_id=app.id, **data); db.add(prep)
