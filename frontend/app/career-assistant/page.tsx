@@ -49,7 +49,7 @@ export default function CareerAssistant(){
   const items=queue?.items.filter(j=>filter==="all"|| (filter==="remote"?j.remote:!j.remote))||[];
   return <main>
     <header><p>PERSONAL CAREER COMMAND CENTER</p><h1>Career assistant</h1><p>Review matches, prepare evidence-based drafts and track opportunities. No application is submitted from this page.</p></header>
-    <div className="row wrap"><Link className="button secondary" href="/jobs">Find jobs</Link><Link className="button secondary" href="/applications">Application tracker</Link></div>
+    <div className="row wrap"><Link className="button secondary" href="/jobs">Find jobs</Link><Link className="button secondary" href="/applications">Application tracker</Link><Link className="button secondary" href="/screening-answers">Screening preferences</Link></div>
     <section className="executive-panel">
       <div className="row wrap">
         <label>Career profile <select value={profile} disabled={busy} onChange={e=>setProfile(Number(e.target.value))}>{profiles.length===0&&<option value={0}>No profile</option>}{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
