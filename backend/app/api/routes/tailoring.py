@@ -1,4 +1,5 @@
 from io import BytesIO
+from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -333,20 +334,20 @@ def download_pdf(
     stream = BytesIO()
     styles = getSampleStyleSheet()
     story = [
-        Paragraph(item.version_name, styles["Title"]),
+        Paragraph(escape(item.version_name), styles["Title"]),
         Spacer(1, 12),
         Paragraph("Professional Summary", styles["Heading1"]),
-        Paragraph(item.professional_summary, styles["BodyText"]),
+        Paragraph(escape(item.professional_summary), styles["BodyText"]),
         Spacer(1, 12),
         Paragraph("Selected Relevant Evidence", styles["Heading1"]),
     ]
     for evidence in item.selected_evidence or []:
-        story.append(Paragraph(f"- {evidence}", styles["BodyText"]))
+        story.append(Paragraph(escape(f"- {evidence}"), styles["BodyText"]))
         story.append(Spacer(1, 5))
     story.extend([
         Spacer(1, 12),
         Paragraph("Matched Keywords", styles["Heading1"]),
-        Paragraph(", ".join(item.matched_keywords or []), styles["BodyText"]),
+        Paragraph(escape(", ".join(item.matched_keywords or [])), styles["BodyText"]),
     ])
     if item.cover_letter:
         story.extend([
@@ -354,7 +355,7 @@ def download_pdf(
             Paragraph("Cover Letter", styles["Heading1"]),
         ])
         for paragraph in item.cover_letter.split("\n\n"):
-            story.append(Paragraph(paragraph.replace("\n", "<br/>"), styles["BodyText"]))
+            story.append(Paragraph(escape(paragraph).replace("\n", "<br/>"), styles["BodyText"]))
             story.append(Spacer(1, 8))
 
     SimpleDocTemplate(stream, pagesize=letter).build(story)
