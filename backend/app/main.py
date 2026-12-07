@@ -57,3 +57,6 @@ app.include_router(submissions.router)
 
 from app.api.routes import screening
 app.include_router(screening.router)
+
+from app.api.routes import assistant_chat
+app.include_router(assistant_chat.router)
