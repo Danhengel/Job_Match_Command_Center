@@ -54,3 +54,6 @@ app.include_router(career_assistant.router)
 
 from app.api.routes import submissions
 app.include_router(submissions.router)
+
+from app.api.routes import screening
+app.include_router(screening.router)
