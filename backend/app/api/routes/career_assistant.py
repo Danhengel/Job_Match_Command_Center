@@ -1,5 +1,6 @@
 """Authenticated, review-first career workflow."""
 import os
+from collections import Counter
 from io import BytesIO
 from xml.sax.saxutils import escape
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -7,7 +8,7 @@ from fastapi.responses import Response
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph
-from app.services.ai_resume import configured, create_ai_draft, DraftError
+from app.services.ai_resume import configured, create_ai_draft, DraftError, source_lines
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.core.security import get_current_user
@@ -38,10 +39,11 @@ def queue(profile_id: int, score_floor: int = Query(70, ge=0, le=100),
     profile = owned_profile(db, user, profile_id)
     resumes = db.query(Resume).filter(Resume.profile_id == profile.id, Resume.is_primary.is_(True)).all()
     tracked = {a.job_id: a for a in db.query(Application).filter(Application.user_id == user.id).all()}
+    primary = resumes[0] if len(resumes) == 1 else None
     full_drafts = {d.id for d in db.query(TailoredResume).filter(
         TailoredResume.user_id == user.id, TailoredResume.profile_id == profile.id,
         TailoredResume.version_name.startswith("AI review | "),
-        TailoredResume.ats_score == 0).all()}
+        TailoredResume.ats_score == 0).all() if primary and d.resume_id == primary.id and Counter(source_lines(d.tailored_text)) == Counter(source_lines(primary.extracted_text))}
     rows = db.query(Job, JobMatch).join(JobMatch, JobMatch.job_id == Job.id).filter(
         JobMatch.profile_id == profile.id, JobMatch.score >= score_floor
     ).order_by(JobMatch.score.desc(), Job.id.desc()).all()
@@ -167,7 +169,7 @@ def ai_draft(profile_id: int, job_id: int, user: User = Depends(get_current_user
     resume = resumes[0]
     old = db.query(TailoredResume).filter(TailoredResume.user_id == user.id,
         TailoredResume.id == application.tailoring_id, TailoredResume.resume_id == resume.id).first()
-    if old and old.version_name.startswith("AI review | "):
+    if old and old.version_name.startswith("AI review | ") and Counter(source_lines(old.tailored_text)) == Counter(source_lines(resume.extracted_text)):
         return {"tailoring_id":old.id,"status":"wishlist","reused":True}
     try:
         draft_text = create_ai_draft(resume.extracted_text, job.title, job.company, job.description)
