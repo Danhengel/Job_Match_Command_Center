@@ -48,3 +48,6 @@ def startup_event():
 app.include_router(recruiting.router)
 
 app.include_router(enterprise.router)
+
+from app.api.routes import career_assistant
+app.include_router(career_assistant.router)
