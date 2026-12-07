@@ -361,6 +361,7 @@ export default function Dashboard() {
           <p className="eyebrow">CAREER COMMAND CENTER</p>
           <h1>Good {daypart()}, {firstName}.</h1>
           <p>Here is what deserves your attention now—and where your strongest opportunities stand.</p>
+          <Link className="button" href="/career-assistant">Open career assistant</Link>
         </div>
         <div className="dashboard-focus-count" aria-label={`${priorityActions.length} priority actions`}>
           <span>Needs attention</span>
