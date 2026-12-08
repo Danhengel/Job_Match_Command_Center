@@ -1,4 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+from base64 import b64encode
+import re
+from urllib.parse import urlsplit
+from fastapi.responses import JSONResponse
 from collections import Counter
 from app.services.ai_resume import source_lines, FULL_DRAFT_PREFIXES
 from typing import Literal
@@ -90,6 +94,48 @@ def approve(application_id:int,body:Approve,user:User=Depends(get_current_user),
     review.confirmed_at=None
     db.commit()
     return {"state":"ready","submitted":False}
+
+def browser_job_key(url):
+    try:
+        if not safe_employer_link(url):
+            return None
+        parsed=urlsplit(url)
+        host=parsed.hostname
+        path=parsed.path.rstrip("/")
+        if host in {"boards.greenhouse.io","job-boards.greenhouse.io","job-boards.eu.greenhouse.io"}:
+            if re.fullmatch(r"/[A-Za-z0-9_-]+/jobs/[0-9]+",path):
+                return host+path
+        if host in {"jobs.lever.co","jobs.eu.lever.co"}:
+            path=path.removesuffix("/apply")
+            if re.fullmatch(r"/[A-Za-z0-9_-]+/[0-9a-fA-F-]{36}",path):
+                return host+path
+    except (ValueError,TypeError):
+        pass
+    return None
+
+@router.get("/{application_id}/browser-package")
+def browser_package(application_id:int,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
+    app,profile,job,review=owned(db,user,application_id)
+    if not review or review.state!="ready":
+        raise HTTPException(409,"Approve this application before exporting a browser package")
+    blocker=review_blocker(status=app.status,active=job.active,freshness=job.verification_status,
+        floor=profile.salary_min or 0,salary=review.confirmed_base_salary,approved=True,url=job.url)
+    a,b=snapshots(db,user,app,profile,job)
+    if blocker or (a,b)!=(review.resume_digest,review.job_digest) or review.salary_floor!=profile.salary_min:
+        raise HTTPException(409,blocker or "Application has changed; review it again")
+    if not browser_job_key(job.url):
+        raise HTTPException(409,"Browser packages currently support direct Greenhouse and Lever postings only")
+    from app.api.routes.career_assistant import full_draft_pdf
+    pdf=full_draft_pdf(app.tailoring_id,user,db).body
+    if len(pdf)>5*1024*1024 or not pdf.startswith(b"%PDF-"):
+        raise HTTPException(409,"Full résumé PDF exceeds browser package limits")
+    # Account identity is a suggestion only; the extension requires applicant confirmation.
+    package={"format":"careernaviq.browser-package.v1","application_id":app.id,
+        "company":job.company,"title":job.title,"employer_url":job.url,
+        "expires_at":(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),
+        "contact":{"fullName":user.full_name,"email":user.email},
+        "resume_base64":b64encode(pdf).decode("ascii")}
+    return JSONResponse(package,headers={"Cache-Control":"no-store","Content-Disposition":f'attachment; filename="careernaviq-application-{app.id}.json"'})
 
 @router.post("/{application_id}/receipt")
 def receipt(application_id:int,body:Receipt,user:User=Depends(get_current_user),db:Session=Depends(get_db)):

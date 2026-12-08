@@ -1,0 +1,7 @@
+from app.api.routes.submissions import browser_job_key
+
+def test_browser_package_job_binding():
+    assert browser_job_key("https://jobs.lever.co/example/12345678-1234-1234-1234-123456789abc/apply?source=x") == "jobs.lever.co/example/12345678-1234-1234-1234-123456789abc"
+    assert browser_job_key("https://job-boards.greenhouse.io/example/jobs/123?source=x") == "job-boards.greenhouse.io/example/jobs/123"
+    for url in ["https://jobs.lever.co.evil.org/example/12345678-1234-1234-1234-123456789abc","https://job-boards.greenhouse.io/example/jobs/123/other","https://x@job-boards.greenhouse.io/example/jobs/123","http://job-boards.greenhouse.io/example/jobs/123","https://job-boards.greenhouse.io:444/example/jobs/123"]:
+        assert browser_job_key(url) is None

@@ -7,8 +7,63 @@ function supported(raw) {
     return u.hostname.includes("greenhouse") ? /^\/[a-zA-Z0-9_-]+\/jobs\/\d+\/?$/.test(u.pathname) : /^\/[a-zA-Z0-9_-]+\/[0-9a-f-]{36}\/apply\/?$/i.test(u.pathname);
   } catch { return false; }
 }
+function postingKey(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || u.username || u.password || u.port || !allowedHosts.has(u.hostname)) return null;
+    let path = u.pathname.replace(/\/$/,"");
+    if (u.hostname.includes("greenhouse")) return /^\/[A-Za-z0-9_-]+\/jobs\/\d+$/.test(path) ? u.hostname+path : null;
+    path = path.replace(/\/apply$/,"");
+    return /^\/[A-Za-z0-9_-]+\/[0-9a-f-]{36}$/i.test(path) ? u.hostname+path : null;
+  } catch { return null; }
+}
 const byId = id => document.getElementById(id);
 let target = null;
+let imported = null;
+let importBlocked = false;
+function packageValid(pack) {
+  const expiration = Date.parse(pack?.expires_at);
+  return pack?.format === "careernaviq.browser-package.v1" && target &&
+    postingKey(pack.employer_url) !== null && postingKey(pack.employer_url) === postingKey(target.url) &&
+    Number.isFinite(expiration) && expiration > Date.now() && expiration <= Date.now()+3605000;
+}
+byId("package").addEventListener("change", async () => {
+  imported = null;
+  importBlocked = true;
+  byId("consent").checked = false;
+  byId("fill").disabled = true;
+  byId("package-status").textContent = "";
+  for (const key of ["firstName","lastName","fullName","email","phone"]) byId(key).value = "";
+  byId("resume").value = "";
+  try {
+    const file = byId("package").files[0];
+    if (!file || file.size > 8*1024*1024) throw Error("Select a CareerNavIQ package smaller than 8 MB.");
+    const pack = JSON.parse(await file.text());
+    if (!packageValid(pack)) throw Error("Package expired, invalid or belongs to a different posting.");
+    if (typeof pack.resume_base64 !== "string" || pack.resume_base64.length > 7000000) throw Error("Invalid résumé data.");
+    const raw = atob(pack.resume_base64);
+    if (raw.length > 5*1024*1024 || !raw.startsWith("%PDF-")) throw Error("Invalid résumé PDF.");
+    const fullName = typeof pack.contact?.fullName === "string" ? pack.contact.fullName.trim().slice(0,200) : "";
+    const email = typeof pack.contact?.email === "string" ? pack.contact.email.trim().slice(0,254) : "";
+    byId("fullName").value = fullName;
+    byId("email").value = email;
+    const names = fullName.split(/\s+/);
+    if (names.length === 2) { byId("firstName").value = names[0]; byId("lastName").value = names[1]; }
+    imported = {pack,pdf:{name:"tailored_resume.pdf",bytes:Array.from(raw,c=>c.charCodeAt(0))}};
+    byId("package-status").textContent = "Loaded for "+String(pack.company || "")+" — "+String(pack.title || "")+". Verify name and email; the package includes a résumé PDF.";
+    importBlocked = false;
+    byId("fill").disabled = !target;
+  } catch (error) {
+    byId("package-status").textContent = error.message || "Package could not be loaded.";
+  }
+});
+byId("clear-package").addEventListener("click", () => {
+  imported = null; importBlocked = false;
+  byId("package").value = ""; byId("consent").checked = false;
+  for (const key of ["firstName","lastName","fullName","email","phone","resume"]) byId(key).value = "";
+  byId("package-status").textContent = "Package cleared.";
+  byId("fill").disabled = !target;
+});
 async function initialize() {
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (!tab || !supported(tab.url)) {
@@ -21,6 +76,10 @@ async function initialize() {
 }
 byId("form").addEventListener("submit", async event => {
   event.preventDefault();
+  if (importBlocked || (imported && !packageValid(imported.pack))) {
+    byId("result").textContent = "The package is invalid or expired. Export a fresh package or clear it.";
+    return;
+  }
   if (!target || !byId("consent").checked) {
     byId("result").textContent = "Confirm the destination and authorization first.";
     return;
@@ -31,8 +90,9 @@ byId("form").addEventListener("submit", async event => {
     if (tab.url !== target.url || !tab.active) throw Error("The active employer page changed. Reopen the helper.");
     const details = {};
     for (const key of ["firstName","lastName","fullName","email","phone"]) details[key] = byId(key).value.trim();
-    let pdf = null;
+    let pdf = imported && byId("attach-package-resume").checked ? imported.pdf : null;
     const file = byId("resume").files[0];
+    if (file && imported) throw Error("Clear the imported package before selecting a different PDF.");
     if (file) {
       if (!/\.pdf$/i.test(file.name) || file.size < 5 || file.size > 5*1024*1024) throw Error("Select a PDF of 5 MB or less.");
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -54,15 +114,17 @@ function fillPage(expectedUrl, details, pdf) {
     if (labels.length !== 1) return null;
     return Object.keys(aliases).find(key => aliases[key].includes(labels[0])) || null;
   };
-  const usable = input => !input.disabled && !input.readOnly && !input.value && input.getClientRects().length > 0 && getComputedStyle(input).visibility === "visible";
+  const visibleField = input => !input.disabled && !input.readOnly && input.getClientRects().length > 0 && getComputedStyle(input).visibility === "visible";
+  const usable = input => visibleField(input) && !input.value;
   const forms = Array.from(document.forms).filter(form => {
-    const keys = new Set(Array.from(form.querySelectorAll("input")).filter(usable).map(fieldKey));
+    const keys = new Set(Array.from(form.querySelectorAll("input")).filter(visibleField).map(fieldKey));
     return keys.has("email") && (keys.has("fullName") || (keys.has("firstName") && keys.has("lastName")));
   });
   if (forms.length !== 1) return "No unique supported application form found. Nothing changed.";
   const inputs = Array.from(forms[0].querySelectorAll("input"));
   const filled = [];
   for (const [key,value] of Object.entries(details)) {
+    if (location.href !== expectedUrl) return "Destination changed; stop and review the page.";
     if (!value || !Object.hasOwn(aliases,key) || key === "resume") continue;
     const matches = inputs.filter(input => usable(input) && fieldKey(input) === key && (key==="email" ? ["email","text"].includes(input.type) : key==="phone" ? ["tel","text"].includes(input.type) : input.type==="text"));
     if (matches.length !== 1) continue;

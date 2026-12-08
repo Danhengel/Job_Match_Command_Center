@@ -3,6 +3,10 @@
 body{font:14px system-ui;width:330px;padding:16px;color:#152438}h1{font-size:20px}label{display:block;margin:8px 0}input:not([type=checkbox]){box-sizing:border-box;width:100%;padding:7px}button{width:100%;padding:10px;margin-top:12px;background:#17395d;color:white;border:0;border-radius:5px}button:disabled{opacity:.5}#destination{overflow-wrap:anywhere}small{display:block;line-height:1.4}#result{white-space:pre-wrap}
 </style></head><body>
 <h1>Application assistant</h1><p id="destination">Checking active page…</p>
+<label>Import CareerNavIQ application package (optional)<input id="package" type="file" accept=".json,application/json"></label>
+<p id="package-status" role="status"></p>
+<button id="clear-package" type="button">Clear package</button>
+<label><input type="checkbox" id="attach-package-resume" checked> Attach the imported package résumé if supported</label>
 <form id="form">
 <label>First name<input id="firstName" maxlength="100" autocomplete="off"></label>
 <label>Last name<input id="lastName" maxlength="100" autocomplete="off"></label>

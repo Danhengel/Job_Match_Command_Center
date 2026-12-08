@@ -331,6 +331,10 @@ def download_pdf(
     db: Session = Depends(get_db),
 ):
     item = _owned_tailoring(db, user.id, tailoring_id)
+    from app.services.ai_resume import FULL_DRAFT_PREFIXES
+    if item.version_name.startswith(FULL_DRAFT_PREFIXES):
+        from app.api.routes.career_assistant import full_draft_pdf
+        return full_draft_pdf(tailoring_id,user,db)
     stream = BytesIO()
     styles = getSampleStyleSheet()
     story = [

@@ -231,6 +231,8 @@ export default function ApplicationDetail() {
             })}>Approve application for submission</button>
           </div> : <div>
             {review.employer_url ? <a className="button" href={review.employer_url} target="_blank" rel="noopener noreferrer">Open employer application</a> : null}
+            <button className="secondary" disabled={reviewBusy || busy} onClick={() => void reviewAction(() => downloadApi(`/api/submission-review/${id}/browser-package`, `careernaviq-application-${id}.json`))}>Download browser assistant package</button>
+            <p>For supported Greenhouse and Lever postings, import this private, one-hour package in the CareerNavIQ browser assistant on the exact job's application page. It contains your account name/email and the full reviewed résumé PDF. Verify the contact details, authorize the fill, then delete the local package when finished. Other platforms require manual submission.</p>
             <p>Complete the employer’s application, upload the approved résumé, and save the confirmation before recording submission here.</p>
             <label htmlFor="submission-receipt">Employer confirmation reference</label>
             <input id="submission-receipt" value={receiptReference} maxLength={500} onChange={(e) => setReceiptReference(e.target.value)} placeholder="Confirmation number or receipt reference" />
