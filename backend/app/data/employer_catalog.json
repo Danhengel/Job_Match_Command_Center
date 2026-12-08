@@ -111,6 +111,38 @@
     {
       "name": "AgWest Farm Credit",
       "board": "agwestfarmcredit"
+    },
+    {
+      "name": "DLP Bank",
+      "board": "dlpbank"
+    },
+    {
+      "name": "Metropolitan Commercial Bank",
+      "board": "metropolitancommercialbank"
+    },
+    {
+      "name": "Piermont Bank",
+      "board": "piermontbank"
+    },
+    {
+      "name": "Local Initiatives Support Corporation",
+      "board": "lisc"
+    },
+    {
+      "name": "TPG",
+      "board": "tpgcareers"
+    },
+    {
+      "name": "Carta",
+      "board": "carta"
+    },
+    {
+      "name": "National Life Group",
+      "board": "nationallifeinsurancecompany"
+    },
+    {
+      "name": "Faropoint",
+      "board": "faropoint"
     }
   ],
   "lever": [
@@ -157,6 +189,10 @@
     {
       "name": "Wealthfront",
       "board": "wealthfront"
+    },
+    {
+      "name": "Milo",
+      "board": "milocredit"
     }
   ],
   "ashby": [
@@ -203,6 +239,92 @@
     {
       "name": "SavvyMoney",
       "board": "savvymoney"
+    },
+    {
+      "name": "Marqeta",
+      "board": "marqeta-inc"
+    },
+    {
+      "name": "Capchase",
+      "board": "capchase"
+    },
+    {
+      "name": "Slash Financial",
+      "board": "slash-financial"
+    },
+    {
+      "name": "Parker Group",
+      "board": "parker"
+    },
+    {
+      "name": "Coastal Community Bank",
+      "board": "coastal"
+    },
+    {
+      "name": "Jobber",
+      "board": "jobber"
+    }
+  ],
+  "workday": [
+    {
+      "name": "Raymond James",
+      "board": "raymondjames.wd1.myworkdayjobs.com/RaymondJamesCareers"
+    },
+    {
+      "name": "Fifth Third Bank",
+      "board": "fifththird.wd5.myworkdayjobs.com/53Careers"
+    },
+    {
+      "name": "MUFG",
+      "board": "mufgub.wd3.myworkdayjobs.com/MUFG-Careers"
+    },
+    {
+      "name": "Truist",
+      "board": "truist.wd1.myworkdayjobs.com/Careers"
+    },
+    {
+      "name": "Wells Fargo",
+      "board": "wf.wd1.myworkdayjobs.com/WellsFargoJobs"
+    },
+    {
+      "name": "Lake Michigan Credit Union",
+      "board": "lmcu.wd5.myworkdayjobs.com/lmcucareersite"
+    },
+    {
+      "name": "GTE Financial",
+      "board": "gtefinancial.wd1.myworkdayjobs.com/GTE_Financial_Career"
+    },
+    {
+      "name": "USAA",
+      "board": "usaa.wd1.myworkdayjobs.com/USAAJOBSWD"
+    },
+    {
+      "name": "PNC",
+      "board": "pnc.wd5.myworkdayjobs.com/External"
+    },
+    {
+      "name": "Huntington Bank",
+      "board": "huntington.wd12.myworkdayjobs.com/HNBcareers"
+    },
+    {
+      "name": "U.S. Bank",
+      "board": "usbank.wd1.myworkdayjobs.com/US_Bank_Careers"
+    },
+    {
+      "name": "KeyBank",
+      "board": "keybank.wd5.myworkdayjobs.com/External_Career_Site"
+    },
+    {
+      "name": "BMO",
+      "board": "bmo.wd3.myworkdayjobs.com/External"
+    },
+    {
+      "name": "JLL",
+      "board": "jll.wd1.myworkdayjobs.com/jllcareers"
+    },
+    {
+      "name": "Capital One",
+      "board": "capitalone.wd12.myworkdayjobs.com/Capital_One"
     }
   ]
 }

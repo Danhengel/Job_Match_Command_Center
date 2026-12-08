@@ -22,6 +22,7 @@ from app.services import (
 )
 from app.services.job_matcher import match_job
 from app.services.search_scope import in_saved_scope
+from app.services.workday_source import workday
 
 
 MAX_TITLES = 18
@@ -83,13 +84,14 @@ def _catalog_tasks() -> list[tuple[str, Callable, tuple, bool, CareerPageWatch |
         ("SmartRecruiters", job_sources.smartrecruiters, catalog.get("smartrecruiters", [])),
         ("Recruitee", job_sources.recruitee, catalog.get("recruitee", [])),
         ("Workable", job_sources.workable, catalog.get("workable", [])),
+        ("Workday", workday, catalog.get("workday", [])),
     )
     tasks = []
     for source, loader, items in specs:
         for item in items:
             board = item.get("board", "") if isinstance(item, dict) else str(item or "")
             if board:
-                tasks.append((f"{source} employer catalog", loader, (board,), True, None))
+                tasks.append((f"{source} employer catalog", loader, (board,), source != "Workday", None))
     return tasks
 
 
