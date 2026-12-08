@@ -153,3 +153,16 @@ def test_saved_generic_career_page_is_filtered_and_audited(monkeypatch):
     assert watch.last_checked_at is not None
     assert watch.last_job_count == 1
     assert watch.last_error == ""
+
+
+def test_personal_searches_separate_local_and_remote():
+    from app.services.search_scope import in_saved_scope, location_bucket
+    tampa = {"location": "St. Petersburg, FL", "remote": False}
+    remote = {"location": "Remote — United States", "remote": True}
+    other = {"location": "Chicago, IL", "remote": False}
+    assert in_saved_scope(tampa, "Career assistant: local", "Tampa, FL")
+    assert not in_saved_scope(remote, "Career assistant: local", "Tampa, FL")
+    assert in_saved_scope(remote, "Career assistant: remote", "Remote")
+    assert not in_saved_scope(tampa, "Career assistant: remote", "Remote")
+    assert not in_saved_scope(other, "Career assistant: local", "Tampa, FL")
+    assert location_bucket("Florida", False, "Tampa, FL") == "unverified"

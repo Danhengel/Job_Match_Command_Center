@@ -21,6 +21,7 @@ from app.services import (
     web_discovery,
 )
 from app.services.job_matcher import match_job
+from app.services.search_scope import in_saved_scope
 
 
 MAX_TITLES = 18
@@ -143,7 +144,7 @@ def collect_saved_search_rows(
     titles = prioritized_search_titles(
         requested_titles,
         expand_search_titles(requested_titles),
-        limit=MAX_TITLES,
+        limit=max(MAX_TITLES, len(requested_titles)),
     )
     location = (saved_search.location or "United States").strip()
     search_locations = split_search_locations(location)
@@ -155,7 +156,8 @@ def collect_saved_search_rows(
         ("Remote OK", job_sources.remoteok),
         ("Jobicy", job_sources.jobicy),
     )
-    if saved_search.use_remotive:
+    search_name = getattr(saved_search, "name", "")
+    if saved_search.use_remotive and search_name != "Career assistant: local":
         for source, loader in remote_sources:
             for title in titles:
                 tasks.append((source, loader, (title,), False, None))
@@ -163,7 +165,7 @@ def collect_saved_search_rows(
     if saved_search.use_catalog:
         tasks.extend(_catalog_tasks())
 
-    if saved_search.use_jsearch:
+    if saved_search.use_jsearch and (settings.rapidapi_key or settings.environment == "development"):
         for title in titles:
             for search_location in search_locations:
                 tasks.append(
@@ -175,6 +177,9 @@ def collect_saved_search_rows(
                         None,
                     )
                 )
+
+    elif saved_search.use_jsearch:
+        coverage_notes.append("JSearch / Google Jobs requires RAPIDAPI_KEY; provider skipped.")
 
     if jobspipe_source.configured():
         tasks.append(
@@ -277,6 +282,7 @@ def collect_saved_search_rows(
                         for row in batch
                         if _matches_titles(row, requested_titles)
                     ]
+                batch = [row for row in batch if in_saved_scope(row, search_name, location)]
                 rows.extend(batch)
                 totals[source]["jobs"] += len(batch)
                 if watch is not None:

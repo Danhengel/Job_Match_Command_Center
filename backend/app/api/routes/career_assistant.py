@@ -16,6 +16,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.models.automation import SavedSearch
 from app.services.assistant_policy import salary_status
+from app.services.search_scope import location_bucket
 from app.models.profile import CareerProfile
 from app.models.resume import Resume
 from app.models.job import Job, JobMatch
@@ -50,11 +51,14 @@ def queue(profile_id: int, score_floor: int = Query(70, ge=0, le=100),
     items = []
     for job, match in rows:
         existing = tracked.get(job.id)
+        geography = location_bucket(job.location, job.remote, profile.home_location)
+        if not existing and (geography == "outside" or (geography == "remote" and not profile.remote_preferred)):
+            continue
         state = queue_state(active=job.active, freshness=job.verification_status,
             existing_status=existing.status if existing else None, salary=job.salary,
             minimum=profile.salary_min or 0, score=match.score, score_floor=score_floor)
         items.append({"job_id": job.id, "title": job.title, "company": job.company,
-            "location": job.location, "remote": job.remote, "salary": job.salary,
+            "location": job.location, "remote": job.remote, "geography": geography, "salary": job.salary,
             "score": match.score, "state": state, "freshness": job.verification_status,
             "url": job.url, "application_id": existing.id if existing else None,
             "tailoring_id": existing.tailoring_id if existing else None,
@@ -80,6 +84,9 @@ def prepare(profile_id: int, job_id: int, user: User = Depends(get_current_user)
     job, match = row
     if not job.active or job.verification_status in {"closed", "invalid_url", "expired", "stale"}:
         raise HTTPException(409, "Job is no longer active")
+    geography = location_bucket(job.location, job.remote, profile.home_location)
+    if geography == "outside" or (geography == "remote" and not profile.remote_preferred):
+        raise HTTPException(409, "Location is outside the configured search market; update the profile if appropriate")
     if salary_status(job.salary, profile.salary_min or 0) == "below_floor":
         raise HTTPException(409, "Disclosed salary is below your configured floor")
     resumes = db.query(Resume).filter(Resume.profile_id == profile.id, Resume.is_primary.is_(True)).all()
