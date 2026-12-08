@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
+import os
+from app.core.config import settings
+from app.models.resume import Resume
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -18,7 +22,9 @@ from app.services.report_service import build_weekly_report
 from app.services.saved_search_runner import run_saved_search
 
 
+log = logging.getLogger("uvicorn.error")
 scheduler = BackgroundScheduler(timezone="UTC")
+_initial_search_requested = False
 _scheduler_state = {
     "last_started_at": None,
     "last_finished_at": None,
@@ -151,7 +157,7 @@ def _create_weekly_report_notification(db: Session, preference: AutomationPrefer
     return 1
 
 
-def run_user_automation(db: Session, user_id: int, now_utc: datetime | None = None) -> dict:
+def run_user_automation(db: Session, user_id: int, now_utc: datetime | None = None, *, initial_search: bool = False) -> dict:
     now = _utc_naive(now_utc)
     preference = _ensure_preference(db, user_id)
     local_now = _local_now(preference, now)
@@ -170,21 +176,29 @@ def run_user_automation(db: Session, user_id: int, now_utc: datetime | None = No
         "weekly_reports_created": 0,
     }
 
-    if not quiet:
+    if not quiet or initial_search:
         searches = db.query(SavedSearch).filter(
             SavedSearch.user_id == user_id,
             SavedSearch.active.is_(True),
         ).all()
         for search in searches:
-            if not _search_due(search, local_now, preference):
+            if initial_search:
+                if search.name not in {"Career assistant: local", "Career assistant: remote"} or search.last_run_at is not None or search.cadence != "daily":
+                    continue
+                if db.query(Resume).filter(Resume.profile_id == search.profile_id, Resume.is_primary.is_(True)).count() != 1:
+                    continue
+            elif not _search_due(search, local_now, preference):
                 continue
             try:
-                run_saved_search(db, search, notify=bool(categories.get("jobs", True)))
+                run = run_saved_search(db, search, notify=not quiet and bool(categories.get("jobs", True)))
                 result["searches_run"] += 1
+                log.info("Saved search completed: id=%s matches=%s provider_errors=%s", search.id, run.get("matched_job_count"), len(run.get("errors", [])))
             except Exception:
                 db.rollback()
                 result["search_errors"] += 1
+                log.warning("Saved search failed; see automation status")
 
+    if not quiet and not initial_search:
         created = refresh_smart_notifications(
             db,
             user_id,
@@ -200,6 +214,9 @@ def run_user_automation(db: Session, user_id: int, now_utc: datetime | None = No
 
 
 def run_automation_cycle(now_utc: datetime | None = None) -> dict:
+    global _initial_search_requested
+    initial_search = _initial_search_requested
+    _initial_search_requested = False
     started = _utc_naive(now_utc)
     _scheduler_state["last_started_at"] = started.isoformat()
     _scheduler_state["last_error"] = None
@@ -209,7 +226,12 @@ def run_automation_cycle(now_utc: datetime | None = None) -> dict:
         users = db.query(User).filter(User.is_active.is_(True)).all()
         for user in users:
             try:
-                results.append(run_user_automation(db, user.id, started))
+                if initial_search:
+                    if len(users) != 1:
+                        continue
+                    results.append(run_user_automation(db, user.id, started, initial_search=True))
+                else:
+                    results.append(run_user_automation(db, user.id, started))
             except Exception as exc:
                 db.rollback()
                 results.append({"user_id": user.id, "error": str(exc)})
@@ -255,8 +277,11 @@ def scheduler_status() -> dict:
 
 
 def start_scheduler():
+    global _initial_search_requested
     if scheduler.running:
         return
+    _initial_search_requested = (settings.environment == "staging" and not settings.registration_enabled and os.getenv("CAREER_FIRST_SEARCH_NOW") == "true")
+    immediate = {"next_run_time": datetime.now(timezone.utc)} if _initial_search_requested else {}
     scheduler.add_job(
         run_automation_cycle,
         "interval",
@@ -265,5 +290,7 @@ def start_scheduler():
         replace_existing=True,
         coalesce=True,
         max_instances=1,
+        **immediate,
     )
     scheduler.start()
+    log.info("Career scheduler started; initial search requested=%s", _initial_search_requested)
