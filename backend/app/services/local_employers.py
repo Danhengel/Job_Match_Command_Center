@@ -14,7 +14,7 @@ from app.services.job_sources import employer_catalog
 
 CENTER = (27.9475, -82.4584)  # downtown Tampa reference point
 RADIUS = 25
-CACHE_KEY = "local-employers:tampa:25:v2"
+CACHE_KEY = "local-employers:tampa:25:v3"
 FDIC = "https://api.fdic.gov/banks/locations"
 DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts//RealEstateCorpLicense.csv"
 ZCTA = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_zcta_national.zip"
@@ -94,12 +94,14 @@ def real_estate_firms():
     data=_download(DBPR,cap=128_000_000).decode("utf-8-sig",errors="replace")
     valid=0
     for row in csv.reader(io.StringIO(data)):
-        if len(row)<14 or not row[0].strip().isdigit():
+        if len(row)<14:
+            continue
+        # Live DBPR extract uses labels such as "2502 Real Estate Corporation"
+        # rather than bare numeric license codes.
+        code=row[0].strip().split(maxsplit=1)
+        if not code or code[0] not in {"2502","2503","2504"}:
             continue
         valid+=1
-        # Dedicated corporation/partnership/branch extract, not individual licensees.
-        if row[3].strip().upper() not in {"CQ","PR","BO","BR","CO","RE CORPORATION","RE PARTNERSHIP","RE BRANCH OFFICE"} and row[0].strip() not in {"2502","2503","2504","2510"}:
-            continue
         if row[8].strip().upper()!="FL" or row[12].strip().upper() not in {"C","CURRENT"} or row[13].strip().upper() not in {"A","ACTIVE"}:
             continue
         name=(row[1] or "").strip()

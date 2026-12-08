@@ -28,3 +28,11 @@ def test_boundary_city_is_not_confirmed_local():
     assert location_bucket("Plant City, FL",False,"Tampa, FL")=="unverified"
     assert location_bucket("Tampa, FL",False,"Tampa, FL")=="local"
     assert location_bucket("Chicago, IL",False,"Tampa, FL")=="outside"
+
+
+def test_dbpr_descriptive_codes_match_live_csv(monkeypatch):
+    monkeypatch.setattr(local,"zip_points",lambda:{"33602":local.CENTER})
+    csv_data = '"2502 Real Estate Corporation","TEST COMPANY LLC","","CQ RE Corp.","","","","TAMPA","FL","33602","Hillsborough","123","Current","Active","", "17-MAR-00","31-MAR-28","","","",""\n'
+    csv_data += '"2502 Real Estate Corporation","INACTIVE COMPANY","","CQ RE Corp.","","","","TAMPA","FL","33602","Hillsborough","124","Invol Inactive","Active"\n'
+    monkeypatch.setattr(local,"_download",lambda *a,**k:csv_data.encode())
+    assert [row["name"] for row in local.real_estate_firms()]==["TEST COMPANY LLC"]
