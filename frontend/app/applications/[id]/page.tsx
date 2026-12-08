@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { ExecutivePanel, MetricStrip, Notice, PageHeader, SectionHeader } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, downloadApi } from "@/lib/api";
 
 export default function ApplicationDetail() {
   const { id } = useParams<{id:string}>();
@@ -15,10 +15,39 @@ export default function ApplicationDetail() {
   const [salaryPlan, setSalaryPlan] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [review, setReview] = useState<any>(null);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [confirmedSalary, setConfirmedSalary] = useState("");
+  const [reviewed, setReviewed] = useState(false);
+  const [screening, setScreening] = useState<any>(null);
+  const [receiptReference, setReceiptReference] = useState("");
+  const [submitted, setSubmitted] = useState(false);
+
+  async function loadReview() {
+    try {
+      const result = await api(`/api/submission-review/${id}`);
+      setReview(result);
+      setConfirmedSalary(result.confirmed_base_salary == null ? "" : String(result.confirmed_base_salary));
+      setReviewed(false);
+      setReviewError("");
+    } catch (e) {
+      setReview(null);
+      setReviewError(e instanceof Error ? e.message : "Unable to load submission review");
+    }
+  }
+
+  async function reviewAction(action: () => Promise<void>) {
+    setReviewBusy(true); setReviewError("");
+    try { await action(); }
+    catch (e) { setReviewError(e instanceof Error ? e.message : "Submission review action failed"); }
+    finally { setReviewBusy(false); }
+  }
 
   async function load() {
     const app = await api(`/api/applications/${id}`);
     setD(app);
+    await loadReview();
     const optionalResults = await Promise.allSettled([
       api(`/api/intelligence/applications/${id}/package`),
       api(`/api/recruiting/applications/${id}/match-explanation`),
@@ -31,7 +60,7 @@ export default function ApplicationDetail() {
     if (optionalResults[3].status === "fulfilled") setSalaryPlan(optionalResults[3].value);
   }
 
-  useEffect(() => { load().catch((e) => setError(e.message)); }, [id]);
+  useEffect(() => { setScreening(null); setReceiptReference(""); setSubmitted(false); load().catch((e) => setError(e.message)); }, [id]);
 
   async function update(values:any) {
     setBusy(true);
@@ -72,6 +101,8 @@ export default function ApplicationDetail() {
 
   if (!d) return <ExecutivePanel><p className="eyebrow">OPPORTUNITY PORTFOLIO</p><h2>Loading application…</h2></ExecutivePanel>;
   const p = d.interview_prep;
+  const salary = Number(confirmedSalary);
+  const salaryValid = Boolean(review?.salary_floor && confirmedSalary.trim() && Number.isInteger(salary) && salary >= review.salary_floor && salary <= 2000000);
 
   return <>
     <PageHeader
@@ -80,7 +111,7 @@ export default function ApplicationDetail() {
       description={`${d.job.company} · ${d.job.location || "Location not listed"}`}
       actions={<div className="row wrap">
         <Link className="button secondary" href="/applications">Back to portfolio</Link>
-        <a className="button secondary" href={d.job.url} target="_blank" rel="noreferrer">Original posting</a>
+        {review?.employer_url ? <a className="button secondary" href={review.employer_url} target="_blank" rel="noopener noreferrer">Original posting</a> : null}
         <button onClick={prep} disabled={busy}>{p ? "Refresh interview prep" : "Generate interview prep"}</button>
       </div>}
     />
@@ -119,6 +150,44 @@ export default function ApplicationDetail() {
         </div>
       </ExecutivePanel>
     </section>
+
+    <ExecutivePanel>
+      <SectionHeader eyebrow="SUBMISSION WORKFLOW" title="Review and submit" description="Prepare your materials, review the employer’s requirements, and record the real submission. No application is sent by this panel." />
+      {reviewError ? <Notice title="Submission needs attention" tone="error"><p>{reviewError}</p></Notice> : null}
+      {!review ? <button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(loadReview)}>Load submission review</button> : <>
+        <p><strong>Review status:</strong> {review.state === "user_confirmed" ? "Submission reported by applicant" : review.state === "ready" ? "Approved for manual submission" : "Review required"}</p>
+        <p><strong>Minimum base salary:</strong> {review.salary_floor ? `${Number(review.salary_floor).toLocaleString()}` : "Not configured"} · <strong>Listed salary:</strong> {review.salary || "Not listed"}</p>
+        <div className="row wrap">
+          {d.tailoring_id ? <button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(() => downloadApi(`/api/tailoring/${d.tailoring_id}/download.pdf`, `tailored_resume_${d.tailoring_id}.pdf`))}>Download tailored résumé PDF</button> : <span>No tailored résumé attached.</span>}
+          <button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(async () => { setScreening(await api(`/api/screening/questions/${id}`)); })}>Check employer screening questions</button>
+        </div>
+        {screening ? <div>
+          <h3>Screening questions · {screening.provider}</h3>
+          {screening.state === "preview" ? (screening.questions.length ? screening.questions.map((q:any,i:number) => <div key={i} className="prep-item"><strong>{q.label || "Unlabeled question"}{q.required ? " (required)" : ""}</strong>{q.options?.length ? <p>{q.options.join(" · ")}</p> : null}</div>) : <p>No questions returned; check the live employer form.</p>) : <p>Question preview unavailable for this posting. Review the live employer form.</p>}
+        </div> : null}
+        {review.state === "user_confirmed" ? <p><strong>Recorded confirmation:</strong> {review.confirmation_reference}. Applicant-reported; not independently verified.</p> : d.status === "wishlist" ? <>
+          {review.state !== "ready" ? <div>
+            <label htmlFor="confirmed-base-salary">Confirmed annual base salary (USD)</label>
+            <input id="confirmed-base-salary" type="number" min={review.salary_floor || 1} max={2000000} value={confirmedSalary} onChange={(e) => setConfirmedSalary(e.target.value)} />
+            <label><input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} /> I reviewed the full résumé, live posting, location, and confirmed base salary.</label>
+            <button disabled={reviewBusy || busy || !reviewed || !salaryValid || !d.tailoring_id || !review.employer_url} onClick={() => void reviewAction(async () => {
+              await api(`/api/submission-review/${id}/approve`, {method:"POST",body:JSON.stringify({confirmed_base_salary:salary,reviewed:true})});
+              await loadReview();
+            })}>Approve application for submission</button>
+          </div> : <div>
+            {review.employer_url ? <a className="button" href={review.employer_url} target="_blank" rel="noopener noreferrer">Open employer application</a> : null}
+            <p>Complete the employer’s application, upload the approved résumé, and save the confirmation before recording submission here.</p>
+            <label htmlFor="submission-receipt">Employer confirmation reference</label>
+            <input id="submission-receipt" value={receiptReference} maxLength={500} onChange={(e) => setReceiptReference(e.target.value)} placeholder="Confirmation number or receipt reference" />
+            <label><input type="checkbox" checked={submitted} onChange={(e) => setSubmitted(e.target.checked)} /> I actually submitted this application to the employer.</label>
+            <button disabled={reviewBusy || busy || !submitted || receiptReference.trim().length < 5} onClick={() => void reviewAction(async () => {
+              await api(`/api/submission-review/${id}/receipt`, {method:"POST",body:JSON.stringify({confirmation_reference:receiptReference.trim(),submitted:true})});
+              setReceiptReference(""); setSubmitted(false); await load();
+            })}>Record confirmed submission</button>
+          </div>}
+        </> : <p>This opportunity is already beyond the selected stage. Its portfolio stage alone does not verify employer submission.</p>}
+      </>}
+    </ExecutivePanel>
 
     {matchExplanation ? <ExecutivePanel>
       <SectionHeader eyebrow="ALIGNMENT EXPLANATION" title={matchExplanation.recommendation} description="A transparent view of the factors contributing to this opportunity score." />
