@@ -8,3 +8,7 @@ This is a prototype, not a published store extension or a guaranteed ATS integra
 
 ## Private application package (v0.2)
 In CareerNavIQ, review and approve the application, then use Download browser assistant package. Open the corresponding supported employer form and select the JSON file in the extension. The package expires after one hour and is bound to the posting host and path. Confirm that the suggested account contact details are correct; edit or complete them before filling. No password, API token, or session is exported. This JSON contains the full résumé and contact details in plain text: keep it private and delete it after use. The extension does not save the package in browser storage. It cannot verify employer receipt or submit on your behalf.
+
+## Confirmation capture (v0.3)
+After manually submitting, reopen the assistant on the same posting URL (or its supported Lever apply path), reimport the matching unexpired package, and click Check for confirmation. Only visible, exact success headings/status messages are recognized when no visible enabled form controls or error signals remain. Copy the displayed applicant-observed reference into the corresponding CareerNavIQ application and attest that you actually submitted. Redirects without a recognized job-specific path, unfamiliar messages and embedded forms require an actual employer email/reference instead. A match is a heuristic, not independent verification. No status is changed automatically.
+Run the standalone fixture tests with `node --test browser-assistant/receipt.test.js`.

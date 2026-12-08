@@ -17,4 +17,9 @@ body{font:14px system-ui;width:330px;padding:16px;color:#152438}h1{font-size:20p
 <small>Only empty, unambiguous fields on the displayed employer page are filled. Attaching a résumé may immediately upload it to that employer. No answers are guessed and the form is never submitted.</small>
 <label><input type="checkbox" id="consent"> I checked this employer and job and authorize filling these details, including attaching the selected PDF if supported.</label>
 <button id="fill" disabled>Fill selected fields</button>
-</form><p id="result" role="status"></p><script src="popup.js"></script></body></html>
+</form><p id="result" role="status"></p>
+<hr><h2>After submitting</h2><small>Reopen the assistant on the same job's confirmation page and import the matching unexpired package. The check is read-only, does not verify employer receipt independently, and never changes your application status.</small>
+<button type="button" id="check-receipt" disabled>Check for confirmation</button>
+<p id="receipt-result" role="status"></p>
+<label>Confirmation evidence (copy into CareerNavIQ)<input id="receipt-copy" readonly></label>
+<script src="receipt.js"></script><script src="popup.js"></script></body></html>

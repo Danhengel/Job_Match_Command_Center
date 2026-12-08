@@ -23,6 +23,12 @@ let imported = null;
 let importBlocked = false;
 let importGeneration = 0;
 let filling = false;
+let checkingReceipt = false;
+function refreshControls() {
+  byId("fill").disabled = !target || !supported(target.url) || importBlocked || filling || checkingReceipt;
+  byId("check-receipt").disabled = !target || !imported || importBlocked || filling || checkingReceipt;
+}
+function clearReceipt() { byId("receipt-result").textContent = ""; byId("receipt-copy").value = ""; }
 function packageValid(pack) {
   const expiration = Date.parse(pack?.expires_at);
   return pack?.format === "careernaviq.browser-package.v1" && target &&
@@ -31,10 +37,11 @@ function packageValid(pack) {
 }
 byId("package").addEventListener("change", async () => {
   const generation = ++importGeneration;
+  clearReceipt();
   imported = null;
   importBlocked = true;
   byId("consent").checked = false;
-  byId("fill").disabled = true;
+  refreshControls();
   byId("package-status").textContent = "";
   for (const key of ["firstName","lastName","fullName","email","phone"]) byId(key).value = "";
   byId("resume").value = "";
@@ -56,7 +63,7 @@ byId("package").addEventListener("change", async () => {
     imported = {pack,pdf:{name:"tailored_resume.pdf",bytes:Array.from(raw,c=>c.charCodeAt(0))}};
     byId("package-status").textContent = "Loaded for "+String(pack.company || "")+" — "+String(pack.title || "")+". Verify name and email; the package includes a résumé PDF.";
     importBlocked = false;
-    byId("fill").disabled = !target;
+    refreshControls();
   } catch (error) {
     if (generation !== importGeneration) return;
     byId("package-status").textContent = error.message || "Package could not be loaded.";
@@ -64,25 +71,26 @@ byId("package").addEventListener("change", async () => {
 });
 byId("clear-package").addEventListener("click", () => {
   ++importGeneration;
+  clearReceipt();
   imported = null; importBlocked = false;
   byId("package").value = ""; byId("consent").checked = false;
   for (const key of ["firstName","lastName","fullName","email","phone","resume"]) byId(key).value = "";
   byId("package-status").textContent = "Package cleared.";
-  byId("fill").disabled = !target;
+  refreshControls();
 });
 async function initialize() {
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
-  if (!tab || !supported(tab.url)) {
+  if (!tab || !postingKey(tab.url)) {
     byId("destination").textContent = "Open a supported Greenhouse job page or Lever /apply page first.";
     return;
   }
   target = {id:tab.id,url:tab.url};
   byId("destination").textContent = "Destination: " + tab.url;
-  byId("fill").disabled = importBlocked || filling;
+  refreshControls();
 }
 byId("form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (filling) return;
+  if (filling || checkingReceipt || !target || !supported(target.url)) return;
   if (importBlocked || (imported && !packageValid(imported.pack))) {
     byId("result").textContent = "The package is invalid or expired. Export a fresh package or clear it.";
     return;
@@ -92,7 +100,8 @@ byId("form").addEventListener("submit", async event => {
     return;
   }
   filling = true;
-  byId("fill").disabled = true;
+  clearReceipt();
+  refreshControls();
   const controls = Array.from(document.querySelectorAll("input, #clear-package"));
   const prior = controls.map(control => control.disabled);
   controls.forEach(control => { control.disabled = true; });
@@ -117,7 +126,7 @@ byId("form").addEventListener("submit", async event => {
   finally {
     controls.forEach((control,index) => { control.disabled = prior[index]; });
     filling = false;
-    byId("fill").disabled = !target || importBlocked;
+    refreshControls();
   }
 });
 function fillPage(expectedUrl, details, pdf) {
@@ -163,4 +172,31 @@ function fillPage(expectedUrl, details, pdf) {
   }
   return "Filled: " + (filled.join(", ") || "none") + (pdf ? "\nRésumé: " + (attached ? "attached; verify employer upload" : "not attached; upload manually") : "") + "\nReview all fields and submit yourself. No submission attempted.";
 }
+byId("check-receipt").addEventListener("click", async () => {
+  clearReceipt();
+  if (checkingReceipt || filling || !imported || !packageValid(imported.pack)) {
+    byId("receipt-result").textContent = "Import the current job's unexpired package first.";
+    return;
+  }
+  checkingReceipt = true;
+  refreshControls();
+  const generation = importGeneration;
+  const applicationId = imported.pack.application_id;
+  try {
+    if (!Number.isSafeInteger(applicationId) || applicationId < 1) throw Error("Invalid application ID.");
+    const tab = await chrome.tabs.get(target.id);
+    if (!tab.active || tab.url !== target.url) throw Error("Page changed; reopen the assistant.");
+    const results = await chrome.scripting.executeScript({target:{tabId:target.id},func:inspectReceiptPage,args:[target.url]});
+    if (generation !== importGeneration || !imported || !packageValid(imported.pack)) return;
+    const signal = results[0]?.result;
+    if (!signal?.found) {
+      byId("receipt-result").textContent = "No unambiguous confirmation found. Use the employer's actual confirmation email or reference instead.";
+      return;
+    }
+    byId("receipt-result").textContent = "Possible employer confirmation detected. Verify the page and job yourself before recording it.";
+    byId("receipt-copy").value = "Applicant-observed confirmation | application "+applicationId+" | "+signal.phrase+" | "+new Date().toISOString();
+  } catch (error) {
+    if (generation === importGeneration) byId("receipt-result").textContent = error.message || "Unable to inspect confirmation.";
+  } finally { checkingReceipt = false; refreshControls(); }
+});
 initialize().catch(() => { byId("destination").textContent = "Unable to inspect active tab."; });
