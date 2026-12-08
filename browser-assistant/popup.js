@@ -21,6 +21,8 @@ const byId = id => document.getElementById(id);
 let target = null;
 let imported = null;
 let importBlocked = false;
+let importGeneration = 0;
+let filling = false;
 function packageValid(pack) {
   const expiration = Date.parse(pack?.expires_at);
   return pack?.format === "careernaviq.browser-package.v1" && target &&
@@ -28,6 +30,7 @@ function packageValid(pack) {
     Number.isFinite(expiration) && expiration > Date.now() && expiration <= Date.now()+3605000;
 }
 byId("package").addEventListener("change", async () => {
+  const generation = ++importGeneration;
   imported = null;
   importBlocked = true;
   byId("consent").checked = false;
@@ -39,6 +42,7 @@ byId("package").addEventListener("change", async () => {
     const file = byId("package").files[0];
     if (!file || file.size > 8*1024*1024) throw Error("Select a CareerNavIQ package smaller than 8 MB.");
     const pack = JSON.parse(await file.text());
+    if (generation !== importGeneration) return;
     if (!packageValid(pack)) throw Error("Package expired, invalid or belongs to a different posting.");
     if (typeof pack.resume_base64 !== "string" || pack.resume_base64.length > 7000000) throw Error("Invalid résumé data.");
     const raw = atob(pack.resume_base64);
@@ -54,10 +58,12 @@ byId("package").addEventListener("change", async () => {
     importBlocked = false;
     byId("fill").disabled = !target;
   } catch (error) {
+    if (generation !== importGeneration) return;
     byId("package-status").textContent = error.message || "Package could not be loaded.";
   }
 });
 byId("clear-package").addEventListener("click", () => {
+  ++importGeneration;
   imported = null; importBlocked = false;
   byId("package").value = ""; byId("consent").checked = false;
   for (const key of ["firstName","lastName","fullName","email","phone","resume"]) byId(key).value = "";
@@ -72,10 +78,11 @@ async function initialize() {
   }
   target = {id:tab.id,url:tab.url};
   byId("destination").textContent = "Destination: " + tab.url;
-  byId("fill").disabled = false;
+  byId("fill").disabled = importBlocked || filling;
 }
 byId("form").addEventListener("submit", async event => {
   event.preventDefault();
+  if (filling) return;
   if (importBlocked || (imported && !packageValid(imported.pack))) {
     byId("result").textContent = "The package is invalid or expired. Export a fresh package or clear it.";
     return;
@@ -84,7 +91,11 @@ byId("form").addEventListener("submit", async event => {
     byId("result").textContent = "Confirm the destination and authorization first.";
     return;
   }
+  filling = true;
   byId("fill").disabled = true;
+  const controls = Array.from(document.querySelectorAll("input, #clear-package"));
+  const prior = controls.map(control => control.disabled);
+  controls.forEach(control => { control.disabled = true; });
   try {
     const tab = await chrome.tabs.get(target.id);
     if (tab.url !== target.url || !tab.active) throw Error("The active employer page changed. Reopen the helper.");
@@ -99,10 +110,15 @@ byId("form").addEventListener("submit", async event => {
       if (String.fromCharCode(...bytes.slice(0,5)) !== "%PDF-") throw Error("The selected file is not a PDF.");
       pdf = {name:"tailored_resume.pdf",bytes:Array.from(bytes)};
     }
+    if (!byId("consent").checked || (imported && !packageValid(imported.pack))) throw Error("Authorization or package expired; reopen the helper.");
     const results = await chrome.scripting.executeScript({target:{tabId:target.id},func:fillPage,args:[target.url,details,pdf]});
     byId("result").textContent = results[0]?.result || "No result. Review the employer page.";
   } catch (error) { byId("result").textContent = error.message || "Unable to fill this page."; }
-  finally { byId("fill").disabled = false; }
+  finally {
+    controls.forEach((control,index) => { control.disabled = prior[index]; });
+    filling = false;
+    byId("fill").disabled = !target || importBlocked;
+  }
 });
 function fillPage(expectedUrl, details, pdf) {
   if (location.href !== expectedUrl) return "Destination changed; nothing filled.";
