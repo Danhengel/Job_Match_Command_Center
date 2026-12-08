@@ -26,3 +26,23 @@ def test_local_draft_does_not_need_api_key(monkeypatch):
     from app.services.ai_resume import local_resume_draft
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert local_resume_draft("Name\nExperience", "Director", "") == "Name\nExperience"
+
+
+def test_batch_candidate_salary_and_location():
+    from types import SimpleNamespace
+    from app.api.routes.career_assistant import batch_candidate
+    profile = SimpleNamespace(salary_min=120000, home_location="Tampa, FL", remote_preferred=True)
+    match = SimpleNamespace(score=85)
+    job = SimpleNamespace(active=True, verification_status="unverified", location="Tampa, FL",
+                          remote=False, salary="$140,000 annual", url="https://jobs.example.com/role")
+    assert batch_candidate(job, match, profile)
+    job.salary = "$100,000 annual"
+    assert not batch_candidate(job, match, profile)
+    job.salary = ""
+    assert batch_candidate(job, match, profile)
+    job.location = "Chicago, IL"
+    assert not batch_candidate(job, match, profile)
+    job.remote = True
+    assert batch_candidate(job, match, profile)
+    job.verification_status = "closed"
+    assert not batch_candidate(job, match, profile)

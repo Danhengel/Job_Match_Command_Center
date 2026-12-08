@@ -5,6 +5,7 @@ import logging
 import os
 from app.core.config import settings
 from app.models.resume import Resume
+from app.models.profile import CareerProfile
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -213,6 +214,25 @@ def run_user_automation(db: Session, user_id: int, now_utc: datetime | None = No
     return result
 
 
+def prepare_owner_review_queue(db):
+    """Opt-in staging owner only; never sends an application externally."""
+    if settings.environment != "staging" or settings.registration_enabled or os.getenv("CAREER_AUTO_PREPARE") != "true":
+        return
+    users = db.query(User).filter(User.is_active.is_(True)).all()
+    if len(users) != 1 or str(users[0].id) != os.getenv("CAREER_AUTO_PREPARE_OWNER_ID"):
+        return
+    from app.api.routes.career_assistant import prepare_batch
+    owner = users[0]
+    profile_ids = [p.id for p in db.query(CareerProfile).filter(CareerProfile.user_id == owner.id).all()]
+    for profile_id in profile_ids:
+        try:
+            result = prepare_batch(profile_id, score_floor=70, user=owner, db=db)
+            if result["prepared_count"] or result["skipped"]:
+                log.info("Review queue: profile=%s prepared=%s skipped=%s submitted=0", profile_id, result["prepared_count"], len(result["skipped"]))
+        except Exception as exc:
+            db.rollback()
+            log.warning("Review queue preparation skipped: %s", type(exc).__name__)
+
 def run_automation_cycle(now_utc: datetime | None = None) -> dict:
     global _initial_search_requested
     initial_search = _initial_search_requested
@@ -235,6 +255,7 @@ def run_automation_cycle(now_utc: datetime | None = None) -> dict:
             except Exception as exc:
                 db.rollback()
                 results.append({"user_id": user.id, "error": str(exc)})
+        prepare_owner_review_queue(db)
         try:
             freshness = verify_stale_jobs(db)
         except Exception as exc:
@@ -281,7 +302,7 @@ def start_scheduler():
     if scheduler.running:
         return
     _initial_search_requested = (settings.environment == "staging" and not settings.registration_enabled and os.getenv("CAREER_FIRST_SEARCH_NOW") == "true")
-    immediate = {"next_run_time": datetime.now(timezone.utc)} if _initial_search_requested else {}
+    immediate = {"next_run_time": datetime.now(timezone.utc)} if (_initial_search_requested or (settings.environment == "staging" and not settings.registration_enabled and os.getenv("CAREER_AUTO_PREPARE") == "true")) else {}
     scheduler.add_job(
         run_automation_cycle,
         "interval",

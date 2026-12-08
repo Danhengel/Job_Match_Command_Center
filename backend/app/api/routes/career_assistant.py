@@ -16,6 +16,7 @@ from app.db.session import get_db
 from app.models.user import User
 from app.models.automation import SavedSearch
 from app.services.assistant_policy import salary_status
+from app.services.submission_policy import safe_employer_link
 from app.services.search_scope import location_bucket
 from app.models.profile import CareerProfile
 from app.models.resume import Resume
@@ -116,6 +117,51 @@ def prepare(profile_id: int, job_id: int, user: User = Depends(get_current_user)
         raise HTTPException(409, "Application already tracked; refresh the queue")
     return {"application_id": application.id, "tailoring_id": application.tailoring_id,
             "status": "wishlist", "already_tracked": False}
+
+def batch_candidate(job, match, profile, score_floor=70):
+    """Draft only; salary/remote eligibility and live opening still need review."""
+    if not profile.salary_min or match.score < score_floor:
+        return False
+    if not job.active or job.verification_status in {"closed", "expired", "invalid_url", "stale"}:
+        return False
+    geography = location_bucket(job.location, job.remote, profile.home_location)
+    if geography != "local" and not (geography == "remote" and profile.remote_preferred):
+        return False
+    if not safe_employer_link(job.url):
+        return False
+    return salary_status(job.salary, profile.salary_min) != "below_floor"
+
+@router.post("/prepare-batch/{profile_id}")
+def prepare_batch(profile_id: int, score_floor: int = Query(70, ge=70, le=100),
+                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    profile = owned_profile(db, user, profile_id)
+    resumes = db.query(Resume).filter(Resume.profile_id == profile.id, Resume.is_primary.is_(True)).all()
+    if len(resumes) != 1 or not resumes[0].extracted_text.strip():
+        raise HTTPException(409, "Set one approved primary resume with extracted text first")
+    if not profile.salary_min:
+        raise HTTPException(409, "Set your salary floor first")
+    existing_ids = {a.job_id for a in db.query(Application).filter(Application.user_id == user.id).all()}
+    rows = db.query(Job, JobMatch).join(JobMatch, JobMatch.job_id == Job.id).filter(
+        JobMatch.profile_id == profile.id, JobMatch.score >= score_floor
+    ).order_by(JobMatch.score.desc(), Job.id.desc()).all()
+    candidates = [job.id for job, match in rows if job.id not in existing_ids and batch_candidate(job, match, profile, score_floor)]
+    prepared = []
+    skipped = []
+    for job_id in candidates:
+        try:
+            result = prepare(profile_id, job_id, user, db)
+            if result["already_tracked"]:
+                skipped.append({"job_id": job_id, "reason": "Already tracked"})
+            else:
+                prepared.append({"job_id": job_id, "application_id": result["application_id"]})
+        except HTTPException as exc:
+            db.rollback()
+            skipped.append({"job_id": job_id, "reason": str(exc.detail)})
+        except Exception:
+            db.rollback()
+            skipped.append({"job_id": job_id, "reason": "Draft preparation failed"})
+    return {"prepared_count": len(prepared), "prepared": prepared, "skipped": skipped,
+            "submitted_count": 0, "note": "Review drafts only. Verify salary, location eligibility and live opening before submitting."}
 
 @router.post("/daily-searches/{profile_id}")
 def configure_daily_searches(profile_id: int, user: User = Depends(get_current_user),
