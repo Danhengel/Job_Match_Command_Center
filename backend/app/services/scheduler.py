@@ -265,6 +265,8 @@ def run_automation_cycle(now_utc: datetime | None = None) -> dict:
                 log.info("Tampa employer directory: %s records; sources=%s",len(directory["entities"]),directory["sources"])
             except Exception as exc:
                 log.warning("Local employer discovery failed: %s",type(exc).__name__)
+        from app.services.jobspipe_probe import run_probe
+        run_probe(db)
         prepare_owner_review_queue(db)
         try:
             freshness = verify_stale_jobs(db)

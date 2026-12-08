@@ -295,6 +295,7 @@ def run_saved_search(
     db: Session,
     saved_search: SavedSearch,
     notify: bool = True,
+    collection_override: dict | None = None,
 ) -> dict:
     started = datetime.utcnow()
     profile = db.query(CareerProfile).filter(
@@ -313,7 +314,7 @@ def run_saved_search(
         CareerPageWatch.user_id == saved_search.user_id,
         CareerPageWatch.active.is_(True),
     ).all()
-    collection = collect_saved_search_rows(saved_search, watches)
+    collection = collection_override if collection_override is not None else collect_saved_search_rows(saved_search, watches)
     unique_rows = collection["rows"]
     source_counts = dict(
         sorted(
