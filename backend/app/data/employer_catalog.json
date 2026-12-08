@@ -87,6 +87,30 @@
     {
       "name": "Hometap",
       "board": "hometap"
+    },
+    {
+      "name": "Climate First Bank",
+      "board": "climatefirstbank"
+    },
+    {
+      "name": "DLP Capital",
+      "board": "dlpcapital"
+    },
+    {
+      "name": "Knock",
+      "board": "knock"
+    },
+    {
+      "name": "Compeer Financial",
+      "board": "compeerfinancial"
+    },
+    {
+      "name": "Affirm",
+      "board": "affirm"
+    },
+    {
+      "name": "AgWest Farm Credit",
+      "board": "agwestfarmcredit"
     }
   ],
   "lever": [
@@ -117,6 +141,22 @@
     {
       "name": "Cross River",
       "board": "crossriver"
+    },
+    {
+      "name": "GoodLeap",
+      "board": "goodleap"
+    },
+    {
+      "name": "Prosper",
+      "board": "prosper"
+    },
+    {
+      "name": "Best Egg",
+      "board": "BestEgg"
+    },
+    {
+      "name": "Wealthfront",
+      "board": "wealthfront"
     }
   ],
   "ashby": [
@@ -147,6 +187,22 @@
     {
       "name": "SentiLink",
       "board": "sentilink"
+    },
+    {
+      "name": "Fundwell",
+      "board": "fundwell"
+    },
+    {
+      "name": "Casca",
+      "board": "casca"
+    },
+    {
+      "name": "ClarityPay",
+      "board": "claritypay"
+    },
+    {
+      "name": "SavvyMoney",
+      "board": "savvymoney"
     }
   ]
 }
