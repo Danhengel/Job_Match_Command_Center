@@ -88,7 +88,7 @@ def get_review(application_id:int,user:User=Depends(get_current_user),db:Session
             validate_ready(db, user, app, profile, job, review)
         except HTTPException:
             state="needs_review"
-    return {"state":state,"application_status":app.status,"company":job.company,"title":job.title,
+    return {"state":state,"approval_pending":bool(review and review.state=="ready"),"application_status":app.status,"company":job.company,"title":job.title,
         "location":job.location,"salary":job.salary,"salary_floor":profile.salary_min,
         "employer_url":job.url if safe_employer_link(job.url) else None,
         "confirmed_base_salary":review.confirmed_base_salary if review else None,

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect,useState } from "react";
 import { api } from "@/lib/api";
-type Review={state:string;application_status:string;company:string;title:string;location:string;salary:string;salary_floor:number|null;employer_url:string|null;confirmed_base_salary:number|null;confirmation_reference:string|null};
+type Review={state:string;approval_pending:boolean;application_status:string;company:string;title:string;location:string;salary:string;salary_floor:number|null;employer_url:string|null;confirmed_base_salary:number|null;confirmation_reference:string|null};
 type Question={label:string;required:boolean;field_types:string[];options:string[]};
 type Preview={provider:string;state:string;questions:Question[]};
 export default function SubmissionReview(){
@@ -52,7 +52,8 @@ export default function SubmissionReview(){
  <button className="button secondary" disabled={checking} onClick={checkQuestions}>{checking?"Checking…":"Preview employer questions"}</button>
  {preview&&<section><h3>{preview.provider} application</h3><p>{preview.state==="preview"?"Public form preview; additional questions may appear on the employer site.":"Question preview unavailable for this posting. Complete the employer form directly."}</p>{preview.questions.map((q,i)=><div key={i}><strong>{q.label||"Unlabeled field"}{q.required?" (required)":""}</strong>{q.options.length>0&&<p>{q.options.join(" · ")}</p>}</div>)}</section>}
  {data.state!=="ready"&&data.employer_url&&<p><a className="button secondary" href={data.employer_url} target="_blank" rel="noopener noreferrer">Verify employer posting</a></p>}
- {data.state==="ready"&&<p><button className="button" disabled={busy} onClick={openApproved}>Open approved employer posting</button> <button className="button secondary" disabled={busy} onClick={withdraw}>Withdraw approval</button></p>}
+ {data.state==="ready"&&<p><button className="button" disabled={busy} onClick={openApproved}>Open approved employer posting</button></p>}
+ {data.approval_pending&&<p><button className="button secondary" disabled={busy} onClick={withdraw}>Withdraw approval</button></p>}
  {data.state==="ready"&&<><h3>Ready for manual submission</h3><p>The approved employer link is rechecked before opening. Complete the form on the employer site, then return here to record the confirmation. This does not automatically submit your application.</p><label>Employer confirmation reference<input value={reference} maxLength={500} onChange={e=>setReference(e.target.value)}/></label><label><input type="checkbox" checked={submitted} onChange={e=>setSubmitted(e.target.checked)}/> I submitted the application and received confirmation.</label><button className="button" disabled={busy||!submitted||reference.trim().length<5} onClick={()=>act("receipt")}>Record confirmed submission</button></>}
  </>}</section>}
  </main>

@@ -1,10 +1,10 @@
 """Conservative duplicate checks across discovery providers; no network access."""
-from urllib.parse import urlsplit, parse_qsl, urlencode
+from urllib.parse import urlsplit, parse_qsl
 from app.services.job_quality import normalize_company, normalize_title, normalize_location
 from app.services.submission_policy import safe_employer_link
 from app.services.ats_application import greenhouse_target
 
-_TRACKING = {"source", "ref", "referrer", "fbclid", "gclid", "gh_src", "lever-source"}
+_TRACKING = {"fbclid", "gclid", "gh_src", "lever-source"}
 
 def canonical_job_url(url):
     if not safe_employer_link(url):
