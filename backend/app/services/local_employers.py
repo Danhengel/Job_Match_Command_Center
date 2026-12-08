@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import math
+import re
 import requests
 from datetime import datetime, timezone
 from app.services.cache_service import get_json, set_json
@@ -13,10 +14,13 @@ from app.services.job_sources import employer_catalog
 
 CENTER = (27.9475, -82.4584)  # downtown Tampa reference point
 RADIUS = 25
-CACHE_KEY = "local-employers:tampa:25:v5"
+CACHE_KEY = "local-employers:tampa:25:v6"
 FDIC = "https://api.fdic.gov/banks/locations"
 DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts/RealEstateCorpLicense.csv"
 ZCTA = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_ACS2026/MapServer/2/query"
+
+CU_BASE="https://creditunions.online/data/downloads/"
+CU_MANIFEST=CU_BASE+"manifest.json"
 
 def distance_miles(lat, lon):
     a,b = map(math.radians,CENTER)
@@ -25,7 +29,7 @@ def distance_miles(lat, lon):
     return 3958.76*2*math.asin(math.sqrt(min(1,max(0,h))))
 
 def _download(url, params=None, cap=32_000_000):
-    if url not in {FDIC,DBPR,ZCTA}:
+    if url not in {FDIC,DBPR,ZCTA,CU_MANIFEST} and not re.fullmatch(re.escape(CU_BASE)+r"ncua-(?:5300|branches)-[0-9]{4}-[0-9]{2}\.csv",url):
         raise ValueError("Unknown registry URL")
     with requests.Session() as session:
         session.trust_env=False
@@ -138,13 +142,53 @@ def real_estate_firms():
         raise ValueError(f"DBPR parser counts: licensed={valid}, active_florida={active_florida}, ZIP_matches={zip_matched}")
     return list(firms.values())
 
+def credit_unions():
+    """NCUA quarterly files republished by Credit Union Ledger (CC BY 4.0).
+    Data attribution: https://creditunions.online/data/
+    Join branch offices to charter records; use approximate ZIP-area points.
+    """
+    manifest=json.loads(_download(CU_MANIFEST,cap=1_000_000))
+    datasets={x["name"]:x for x in manifest["datasets"]}
+    charter_data=datasets["ncua-5300"]
+    branch_data=datasets["ncua-branches"]
+    if charter_data["as_of"]!=branch_data["as_of"]:
+        raise ValueError("Mismatched credit union data quarters")
+    def read(dataset,prefix):
+        name=dataset["file_csv"]
+        if not re.fullmatch(prefix+r"-[0-9]{4}-[0-9]{2}\.csv",name):
+            raise ValueError("Unexpected dataset filename")
+        rows=list(csv.DictReader(io.StringIO(_download(CU_BASE+name,cap=12_000_000).decode("utf-8-sig"))))
+        if not rows or len(rows)!=int(dataset["rows"]):
+            raise ValueError("Incomplete credit union data")
+        return rows
+    charters={row["charter"]:row["name_as_filed"] for row in read(charter_data,"ncua-5300")}
+    points=zip_points()
+    result={}
+    for row in read(branch_data,"ncua-branches"):
+        if row.get("state","").upper()!="FL":
+            continue
+        charter=row.get("charter")
+        name=charters.get(charter)
+        point=points.get(row.get("zip","")[:5])
+        if not name or not point:
+            continue
+        dist=distance_miles(*point)
+        if dist>RADIUS:
+            continue
+        entry=result.setdefault(charter,{"name":name,"category":"Credit union","source":"NCUA via Credit Union Ledger (creditunions.online)","source_url":"https://creditunions.online/data/","data_as_of":branch_data["as_of"],"location_precision":"ZIP-area representative point; address unverified","distance_miles":round(dist,2),"local_offices":0})
+        entry["local_offices"]+=1
+        entry["distance_miles"]=min(entry["distance_miles"],round(dist,2))
+    if not result:
+        raise ValueError("No local credit union records")
+    return list(result.values())
+
 def discover_local_employers():
     previous=get_json(CACHE_KEY)
     if previous:
         return previous
     rows=[]
     statuses=[]
-    for source,loader in (("FDIC",fdic_banks),("Florida DBPR",real_estate_firms)):
+    for source,loader in (("FDIC",fdic_banks),("Florida DBPR",real_estate_firms),("NCUA via Credit Union Ledger",credit_unions)):
         try:
             found=loader()
             rows.extend(found)

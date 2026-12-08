@@ -50,3 +50,20 @@ def test_incomplete_tigerweb_is_not_success(monkeypatch):
     monkeypatch.setattr(local,"_download",lambda *a,**k:json.dumps({"features":[],"exceededTransferLimit":True}).encode())
     with pytest.raises(ValueError):
         local.zip_points()
+
+
+def test_credit_union_branch_join(monkeypatch):
+    import json
+    manifest={"datasets":[{"name":"ncua-5300","file_csv":"ncua-5300-2026-06.csv","rows":2,"as_of":"2026-06"},{"name":"ncua-branches","file_csv":"ncua-branches-2026-06.csv","rows":3,"as_of":"2026-06"}]}
+    charter="charter,name_as_filed\n1,Example CU\n2,Outside CU\n"
+    offices="charter,state,zip\n1,FL,33602\n1,FL,33602\n2,FL,33801\n"
+    def download(url,*args,**kwargs):
+        if url==local.CU_MANIFEST:
+            return json.dumps(manifest).encode()
+        return (charter if "5300" in url else offices).encode()
+    monkeypatch.setattr(local,"_download",download)
+    monkeypatch.setattr(local,"zip_points",lambda:{"33602":local.CENTER,"33801":(28.1,-81.95)})
+    result=local.credit_unions()
+    assert len(result)==1
+    assert result[0]["name"]=="Example CU"
+    assert result[0]["local_offices"]==2
