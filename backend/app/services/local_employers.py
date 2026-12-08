@@ -6,7 +6,6 @@ import csv
 import io
 import json
 import math
-import zipfile
 import requests
 from datetime import datetime, timezone
 from app.services.cache_service import get_json, set_json
@@ -14,10 +13,10 @@ from app.services.job_sources import employer_catalog
 
 CENTER = (27.9475, -82.4584)  # downtown Tampa reference point
 RADIUS = 25
-CACHE_KEY = "local-employers:tampa:25:v4"
+CACHE_KEY = "local-employers:tampa:25:v5"
 FDIC = "https://api.fdic.gov/banks/locations"
 DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts/RealEstateCorpLicense.csv"
-ZCTA = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_zcta_national.zip"
+ZCTA = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_ACS2026/MapServer/2/query"
 
 def distance_miles(lat, lon):
     a,b = map(math.radians,CENTER)
@@ -74,23 +73,28 @@ def fdic_banks():
     return list(banks.values())
 
 def zip_points():
+    # Census TIGERweb's documented ZIP-area internal points, queried over
+    # an envelope wider than the 25-mile circle. Filter by distance later.
     result={}
-    with zipfile.ZipFile(io.BytesIO(_download(ZCTA,cap=10_000_000))) as archive:
-        files=[i for i in archive.infolist() if i.filename.lower().endswith(".txt")]
-        if len(files)!=1 or files[0].file_size>30_000_000:
-            raise ValueError("Unexpected Census file")
-        with archive.open(files[0]) as raw:
-            for row in csv.DictReader(io.TextIOWrapper(raw,encoding="utf-8-sig"),delimiter="\t"):
-                row={k.strip():v.strip() for k,v in row.items() if k and isinstance(v,str)}
-                if row.get("GEOID","").startswith(("33","34")):
-                    try:
-                        lat,lon=float(row["INTPTLAT"]),float(row["INTPTLONG"])
-                    except (ValueError,KeyError,TypeError):
-                        continue
-                    if math.isfinite(lat) and math.isfinite(lon):
-                        result[row["GEOID"]]=(lat,lon)
-    if not result:
-        raise ValueError("No Florida ZIP-area reference points")
+    params={"where":"1=1","geometry":"-82.90,27.55,-82.00,28.35",
+            "geometryType":"esriGeometryEnvelope","inSR":4326,
+            "spatialRel":"esriSpatialRelIntersects",
+            "outFields":"ZCTA5,INTPTLAT,INTPTLON","returnGeometry":"false",
+            "f":"json","resultRecordCount":1000}
+    data=json.loads(_download(ZCTA,params,cap=4_000_000))
+    if data.get("error") or data.get("exceededTransferLimit"):
+        raise ValueError("Incomplete Census ZIP-area query")
+    for feature in data.get("features",[]):
+        row=feature.get("attributes",{})
+        try:
+            code=str(row["ZCTA5"])
+            lat,lon=float(row["INTPTLAT"]),float(row["INTPTLON"])
+        except (KeyError,TypeError,ValueError):
+            continue
+        if len(code)==5 and code.isdigit() and math.isfinite(lat) and math.isfinite(lon):
+            result[code]=(lat,lon)
+    if len(result)<20 or "33602" not in result:
+        raise ValueError("Incomplete Tampa ZIP-area reference points")
     return result
 
 def real_estate_firms():

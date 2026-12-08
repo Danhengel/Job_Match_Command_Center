@@ -36,3 +36,17 @@ def test_dbpr_descriptive_codes_match_live_csv(monkeypatch):
     csv_data += '"2502 Real Estate Corporation","INACTIVE COMPANY","","CQ RE Corp.","","","","TAMPA","FL","33602","Hillsborough","124","Invol Inactive","Active"\n'
     monkeypatch.setattr(local,"_download",lambda *a,**k:csv_data.encode())
     assert [row["name"] for row in local.real_estate_firms()]==["TEST COMPANY LLC"]
+
+
+def test_census_tigerweb_zip_points(monkeypatch):
+    import json
+    records=[{"attributes":{"ZCTA5":str(33600+i),"INTPTLAT":"+27.9475","INTPTLON":"-82.4584"}} for i in range(25)]
+    monkeypatch.setattr(local,"_download",lambda *a,**k:json.dumps({"features":records}).encode())
+    assert local.zip_points()["33602"]==local.CENTER
+
+def test_incomplete_tigerweb_is_not_success(monkeypatch):
+    import json
+    import pytest
+    monkeypatch.setattr(local,"_download",lambda *a,**k:json.dumps({"features":[],"exceededTransferLimit":True}).encode())
+    with pytest.raises(ValueError):
+        local.zip_points()
