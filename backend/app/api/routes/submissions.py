@@ -102,6 +102,18 @@ def browser_job_key(url):
         parsed=urlsplit(url)
         host=parsed.hostname
         path=parsed.path.rstrip("/")
+        if re.fullmatch(r"[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com",host or ""):
+            # Preserve tenant, career site and complete job path. Never bind
+            # login, candidate-home, or arbitrary application URLs.
+            if re.search(r"%2e|%2f|%5c|%25",path,re.I) or any(s in {".",".."} for s in path.split("/")):
+                return None
+            match=re.fullmatch(r"(?:/[a-z]{2}-[A-Z]{2})?(/[A-Za-z0-9_-]+/job/(?:[A-Za-z0-9_.%~+-]+/)*[A-Za-z0-9_.%~+-]+)(?:/apply(?:/(?:applyManually|autofillWithResume|manual))?)?",path)
+            if not match:
+                return None
+            job_path=re.sub(r"/apply(?:/(?:applyManually|autofillWithResume|manual))?$","",match.group(1))
+            if not re.search(r"/[^/]+_[A-Za-z0-9-]+$",job_path):
+                return None
+            return host+job_path
         if host in {"boards.greenhouse.io","job-boards.greenhouse.io","job-boards.eu.greenhouse.io"}:
             if re.fullmatch(r"/[A-Za-z0-9_-]+/jobs/[0-9]+",path):
                 return host+path
@@ -124,7 +136,7 @@ def browser_package(application_id:int,user:User=Depends(get_current_user),db:Se
     if blocker or (a,b)!=(review.resume_digest,review.job_digest) or review.salary_floor!=profile.salary_min:
         raise HTTPException(409,blocker or "Application has changed; review it again")
     if not browser_job_key(job.url):
-        raise HTTPException(409,"Browser packages currently support direct Greenhouse and Lever postings only")
+        raise HTTPException(409,"Browser packages currently support direct Greenhouse, Lever and recognized Workday postings only")
     from app.api.routes.career_assistant import full_draft_pdf
     pdf=full_draft_pdf(app.tailoring_id,user,db).body
     if len(pdf)>5*1024*1024 or not pdf.startswith(b"%PDF-"):

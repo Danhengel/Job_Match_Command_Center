@@ -1,22 +1,4 @@
 "use strict";
-const allowedHosts = new Set(["boards.greenhouse.io","job-boards.greenhouse.io","job-boards.eu.greenhouse.io","jobs.lever.co","jobs.eu.lever.co"]);
-function supported(raw) {
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== "https:" || u.username || u.password || u.port || !allowedHosts.has(u.hostname)) return false;
-    return u.hostname.includes("greenhouse") ? /^\/[a-zA-Z0-9_-]+\/jobs\/\d+\/?$/.test(u.pathname) : /^\/[a-zA-Z0-9_-]+\/[0-9a-f-]{36}\/apply\/?$/i.test(u.pathname);
-  } catch { return false; }
-}
-function postingKey(raw) {
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== "https:" || u.username || u.password || u.port || !allowedHosts.has(u.hostname)) return null;
-    let path = u.pathname.replace(/\/$/,"");
-    if (u.hostname.includes("greenhouse")) return /^\/[A-Za-z0-9_-]+\/jobs\/\d+$/.test(path) ? u.hostname+path : null;
-    path = path.replace(/\/apply$/,"");
-    return /^\/[A-Za-z0-9_-]+\/[0-9a-f-]{36}$/i.test(path) ? u.hostname+path : null;
-  } catch { return null; }
-}
 const byId = id => document.getElementById(id);
 let target = null;
 let imported = null;
@@ -81,7 +63,7 @@ byId("clear-package").addEventListener("click", () => {
 async function initialize() {
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (!tab || !postingKey(tab.url)) {
-    byId("destination").textContent = "Open a supported Greenhouse job page or Lever /apply page first.";
+    byId("destination").textContent = "Open a supported Greenhouse, Lever or Workday job application page first.";
     return;
   }
   target = {id:tab.id,url:tab.url};
@@ -131,8 +113,9 @@ byId("form").addEventListener("submit", async event => {
 });
 function fillPage(expectedUrl, details, pdf) {
   if (location.href !== expectedUrl) return "Destination changed; nothing filled.";
+  const isWorkday = /^[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com$/.test(location.hostname);
   const normalize = value => (value || "").trim().toLowerCase().replace(/\s+/g," ").replace(/[ *:]+$/g,"");
-  const aliases = {firstName:["first name","given name"],lastName:["last name","family name","surname"],fullName:["full name"],email:["email","email address"],phone:["phone","phone number","mobile phone","mobile number"],resume:["resume","résumé","resume/cv","resume / cv","resume (pdf)","cv"]};
+  const aliases = {firstName:["first name","given name","given name(s)","legal first name"],lastName:["last name","family name","surname","legal last name"],fullName:["full name"],email:["email","email address"],phone:["phone","phone number","mobile phone","mobile number","phone number (without country code)"],resume:["resume","résumé","resume/cv","resume / cv","resume (pdf)","cv"]};
   const label = input => [...new Set([...Array.from(input.labels || []).map(x => normalize(x.textContent)),normalize(input.getAttribute("aria-label"))].filter(Boolean))];
   const fieldKey = input => {
     const labels = label(input);
@@ -141,12 +124,23 @@ function fillPage(expectedUrl, details, pdf) {
   };
   const visibleField = input => !input.disabled && !input.readOnly && input.getClientRects().length > 0 && getComputedStyle(input).visibility === "visible";
   const usable = input => visibleField(input) && !input.value;
+  if (Array.from(document.querySelectorAll("input[type=password]")).some(input => input.getClientRects().length > 0)) return "Sign in to the employer yourself. No fields were changed.";
   const forms = Array.from(document.forms).filter(form => {
     const keys = new Set(Array.from(form.querySelectorAll("input")).filter(visibleField).map(fieldKey));
-    return keys.has("email") && (keys.has("fullName") || (keys.has("firstName") && keys.has("lastName")));
+    const hasNames = keys.has("fullName") || (keys.has("firstName") && keys.has("lastName"));
+    return hasNames && (keys.has("email") || (isWorkday && keys.has("phone")));
   });
-  if (forms.length !== 1) return "No unique supported application form found. Nothing changed.";
-  const inputs = Array.from(forms[0].querySelectorAll("input"));
+  let scope = forms.length === 1 ? forms[0] : null;
+  if (!scope && isWorkday && forms.length === 0) {
+    const heading = Array.from(document.querySelectorAll("h1,h2,[role=heading]")).filter(h => h.getClientRects().length > 0 && normalize(h.textContent) === "my information");
+    const main = heading.length === 1 ? heading[0].closest("main,[role=main]") : null;
+    if (main) {
+      const keys = new Set(Array.from(main.querySelectorAll("input")).filter(visibleField).map(fieldKey));
+      if (keys.has("firstName") && keys.has("lastName") && (keys.has("email") || keys.has("phone"))) scope = main;
+    }
+  }
+  if (!scope) return "No unique supported contact form found. Nothing changed; complete this step manually.";
+  const inputs = Array.from(scope.querySelectorAll("input"));
   const filled = [];
   for (const [key,value] of Object.entries(details)) {
     if (location.href !== expectedUrl) return "Destination changed; stop and review the page.";
@@ -160,7 +154,7 @@ function fillPage(expectedUrl, details, pdf) {
     if (input.value === value) filled.push(key);
   }
   let attached = false;
-  if (pdf && location.href === expectedUrl) {
+  if (pdf && !isWorkday && location.href === expectedUrl) {
     const candidates = inputs.filter(input => input.type==="file" && !input.disabled && input.isConnected && !input.files?.length && fieldKey(input)==="resume");
     if (candidates.length === 1) {
       const transfer = new DataTransfer();
