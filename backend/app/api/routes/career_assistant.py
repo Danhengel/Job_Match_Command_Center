@@ -142,9 +142,24 @@ def prepare_batch(profile_id: int, score_floor: int = Query(70, ge=70, le=100),
         raise HTTPException(409, "Set your salary floor first")
     existing_ids = {a.job_id for a in db.query(Application).filter(Application.user_id == user.id).all()}
     rows = db.query(Job, JobMatch).join(JobMatch, JobMatch.job_id == Job.id).filter(
-        JobMatch.profile_id == profile.id, JobMatch.score >= score_floor
+        JobMatch.profile_id == profile.id
     ).order_by(JobMatch.score.desc(), Job.id.desc()).all()
-    candidates = [job.id for job, match in rows if job.id not in existing_ids and batch_candidate(job, match, profile, score_floor)]
+    audit = Counter()
+    candidates = []
+    for job, match in rows:
+        audit["stored"] += 1
+        if job.id in existing_ids:
+            audit["already_tracked"] += 1
+        elif match.score < score_floor:
+            audit["below_match_threshold"] += 1
+        elif not job.active or job.verification_status in {"closed", "expired", "invalid_url", "stale"}:
+            audit["closed_or_stale"] += 1
+        elif not batch_candidate(job, match, profile, score_floor):
+            audit["salary_location_or_link_excluded"] += 1
+        else:
+            audit["eligible_for_review"] += 1
+            candidates.append(job.id)
+    audit["max_match_score"] = max((match.score for _, match in rows), default=0)
     prepared = []
     skipped = []
     for job_id in candidates:
@@ -161,7 +176,7 @@ def prepare_batch(profile_id: int, score_floor: int = Query(70, ge=70, le=100),
             db.rollback()
             skipped.append({"job_id": job_id, "reason": "Draft preparation failed"})
     return {"prepared_count": len(prepared), "prepared": prepared, "skipped": skipped,
-            "submitted_count": 0, "note": "Review drafts only. Verify salary, location eligibility and live opening before submitting."}
+            "submitted_count": 0, "audit": dict(audit), "note": "Review drafts only. Verify salary, location eligibility and live opening before submitting."}
 
 @router.post("/daily-searches/{profile_id}")
 def configure_daily_searches(profile_id: int, user: User = Depends(get_current_user),
