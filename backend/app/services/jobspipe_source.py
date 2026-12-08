@@ -203,6 +203,7 @@ def jobs(
     sources: list[str] | tuple[str, ...] | None = None,
     limit: int = 25,
     paginate: bool = False,
+    companies: list[str] | None = None,
 ) -> list[dict]:
     if not configured():
         raise RuntimeError("JobsPipe requires JOBSPIPE_API_KEY.")
@@ -218,6 +219,11 @@ def jobs(
     ]
     result_limit = max(1, min(int(limit or 25), 100))
     only_remote = remote_only(location)
+    company_names = list(dict.fromkeys(n.strip() for n in (companies or []) if isinstance(n,str) and n.strip()))
+    if companies is not None and not company_names:
+        return []
+    if len(company_names)>50:
+        raise ValueError('JobsPipe exact company filter accepts at most 50 names')
 
     def load():
         payload = {
@@ -227,6 +233,8 @@ def jobs(
             "limit": result_limit,
             "status": "active",
         }
+        if company_names:
+            payload["company_name_exact_or"] = company_names
         if normalized_sources:
             payload["source_or"] = normalized_sources
         if only_remote is True:
@@ -354,8 +362,9 @@ def jobs(
     cache_location = (location or "").strip().lower() or "any"
     cache_sources = ",".join(normalized_sources) or "all"
     cache_titles = "|".join(value.lower() for value in titles)
+    company_key=hashlib.sha256("\n".join(company_names).encode()).hexdigest() if company_names else "all"
     return cached(
-        f"jobs:jobspipe:v4:{cache_sources}:{result_limit}:{paginate}:{cache_titles}:{cache_location}",
+        f"jobs:jobspipe:v5:{cache_sources}:{result_limit}:{paginate}:{cache_titles}:{cache_location}:{company_key}",
         load,
         3600,
     )

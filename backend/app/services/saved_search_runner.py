@@ -194,6 +194,20 @@ def collect_saved_search_rows(
     else:
         coverage_notes.append("JobsPipe is not configured for automated searches.")
 
+    # The registry directory supplements broad searches; it is not proof of hiring.
+    if jobspipe_source.configured() and search_name=="Career assistant: local" and settings.environment=="staging" and not settings.registration_enabled:
+        try:
+            from app.services.local_employer_search import rotating_batches
+            from app.services.local_employers import discover_local_employers
+            directory=discover_local_employers()
+            batches,total=rotating_batches(directory["entities"],datetime.utcnow().date())
+            for names in batches:
+                tasks.append(("JobsPipe / local registered employers",jobspipe_source.jobs,
+                              (titles[:60],location,None,5,False,names),False,None))
+            coverage_notes.append(f"Registered employer rotation: {sum(map(len,batches))} of {total} names queried; provider coverage and credit limits apply.")
+        except Exception as exc:
+            coverage_notes.append("Local employer rotation unavailable: "+type(exc).__name__)
+
     external_capabilities = external_job_sources.connector_capabilities()
     external_specs = (
         ("USAJOBS", "usajobs", external_job_sources.usajobs),
