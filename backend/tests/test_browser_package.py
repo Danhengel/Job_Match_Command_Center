@@ -14,3 +14,10 @@ def test_workday_browser_binding():
         assert browser_job_key(base+path)==key
     for url in [base+"/en-US/External/login",base+"/en-US/External/candidateHome",base+job+"/apply/unknown",base+"/External/job/Tampa/NoRequisition",base+"/External/job/%2e%2e/Title_R1",base+".evil.org"+job]:
         assert browser_job_key(url) is None
+
+def test_shared_platform_fixtures():
+    import json
+    from pathlib import Path
+    cases=json.loads((Path(__file__).resolve().parents[2]/"browser-assistant"/"platform-fixtures.json").read_text())
+    for url,key,_ in cases:
+        assert browser_job_key(url)==key,url

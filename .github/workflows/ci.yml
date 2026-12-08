@@ -14,6 +14,26 @@ permissions:
   contents: read
 
 jobs:
+  browser-assistant:
+    name: Browser assistant tests and package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Validate extension scripts
+        run: |
+          node --check browser-assistant/popup.js
+          node --check browser-assistant/posting.js
+          node --check browser-assistant/receipt.js
+          node --test browser-assistant/*.test.js
+      - name: Package extension
+        run: zip -j careernaviq-browser-assistant.zip browser-assistant/manifest.json browser-assistant/popup.html browser-assistant/popup.js browser-assistant/posting.js browser-assistant/receipt.js browser-assistant/README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: careernaviq-browser-assistant
+          path: careernaviq-browser-assistant.zip
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest

@@ -91,9 +91,9 @@ export default function CareerAssistant(){
           <h2>{job.title}</h2><p>{job.company} · {job.location||"Location unspecified"} · {job.remote?"Remote reported":"Non-remote or unspecified"}</p>
           <p>{job.score}% match · {labels[job.state]||job.state} · {job.salary||"Salary not disclosed"}</p>
           <p>Opening status: {job.freshness||"Unverified"}</p>
-          <div className="row wrap">{job.application_id?<Link className="button secondary" href="/applications">Tracked opportunity</Link>:<button className="button" disabled={busy||!queue.primary_resume_ready||["closed","below_floor"].includes(job.state)} onClick={()=>prepare(job)}>Prepare review draft</button>}
+          <div className="row wrap">{job.application_id?<Link className="button secondary" href={"/applications/"+job.application_id}>Tracked opportunity</Link>:<button className="button" disabled={busy||!queue.primary_resume_ready||["closed","below_floor"].includes(job.state)} onClick={()=>prepare(job)}>Prepare review draft</button>}
           {queue.ai_enabled&&queue.primary_resume_ready&&job.application_status==="wishlist"&&!job.full_draft&&<button className="button" disabled={busy} onClick={()=>generateAI(job)}>Create AI resume draft</button>}
-          {job.application_id&&job.full_draft&&<Link className="button secondary" href={"/submission-review/"+job.application_id}>Review application submission</Link>}
+          {job.application_id&&job.full_draft&&<Link className="button secondary" href={"/applications/"+job.application_id}>Review application submission</Link>}
           {job.tailoring_id&&<button className="button secondary" onClick={()=>download(job.tailoring_id!,job.full_draft)}>{job.full_draft?"Download full resume draft":"Download review PDF"}</button>}</div>
         </article>)}</>}
     </section>

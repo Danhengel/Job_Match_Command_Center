@@ -20,3 +20,6 @@ test("Greenhouse and Lever existing paths remain recognized",()=>{
   assert.equal(supported("https://job-boards.greenhouse.io/example/jobs/123"),true);
   assert.equal(supported("https://jobs.lever.co/example/12345678-1234-1234-1234-123456789abc/apply"),true);
 });
+
+const cases=require("./platform-fixtures.json");
+test("shared platform fixtures",()=>{for(const [url,key,fillable] of cases){assert.equal(postingKey(url),key,url);assert.equal(supported(url),fillable,url);}});

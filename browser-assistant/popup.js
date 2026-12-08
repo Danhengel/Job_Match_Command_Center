@@ -25,6 +25,8 @@ byId("package").addEventListener("change", async () => {
   byId("consent").checked = false;
   refreshControls();
   byId("package-status").textContent = "";
+  byId("saved-answer-summary").textContent="";
+  byId("screening-consent").checked=false;
   for (const key of ["firstName","lastName","fullName","email","phone"]) byId(key).value = "";
   byId("resume").value = "";
   try {
@@ -43,7 +45,10 @@ byId("package").addEventListener("change", async () => {
     const names = fullName.split(/\s+/);
     if (names.length === 2) { byId("firstName").value = names[0]; byId("lastName").value = names[1]; }
     imported = {pack,pdf:{name:"tailored_resume.pdf",bytes:Array.from(raw,c=>c.charCodeAt(0))}};
-    byId("package-status").textContent = "Loaded for "+String(pack.company || "")+" — "+String(pack.title || "")+". Verify name and email; the package includes a résumé PDF.";
+    const answers=Array.isArray(pack.screening_answers)?pack.screening_answers.filter(row=>row && typeof row.label==="string" && typeof row.answer==="string").slice(0,4):[];
+    byId("saved-answer-summary").textContent=answers.length ? answers.map(row=>row.label+" "+row.answer).join("\n") : "No saved screening answers in package.";
+    byId("screening-consent").checked=false;
+    byId("package-status").textContent = "Loaded for "+String(pack.company || "")+" — "+String(pack.title || "")+". Verify contact details and screening answers; the package includes a résumé PDF.";
     importBlocked = false;
     refreshControls();
   } catch (error) {
@@ -58,12 +63,14 @@ byId("clear-package").addEventListener("click", () => {
   byId("package").value = ""; byId("consent").checked = false;
   for (const key of ["firstName","lastName","fullName","email","phone","resume"]) byId(key).value = "";
   byId("package-status").textContent = "Package cleared.";
+  byId("saved-answer-summary").textContent="";
+  byId("screening-consent").checked=false;
   refreshControls();
 });
 async function initialize() {
   const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (!tab || !postingKey(tab.url)) {
-    byId("destination").textContent = "Open a supported Greenhouse, Lever or Workday job application page first.";
+    byId("destination").textContent = "Open a recognized employer posting or its supported application page first.";
     return;
   }
   target = {id:tab.id,url:tab.url};
@@ -102,7 +109,8 @@ byId("form").addEventListener("submit", async event => {
       pdf = {name:"tailored_resume.pdf",bytes:Array.from(bytes)};
     }
     if (!byId("consent").checked || (imported && !packageValid(imported.pack))) throw Error("Authorization or package expired; reopen the helper.");
-    const results = await chrome.scripting.executeScript({target:{tabId:target.id},func:fillPage,args:[target.url,details,pdf]});
+    const approved = imported && byId("screening-consent").checked ? imported.pack.screening_answers || [] : [];
+    const results = await chrome.scripting.executeScript({target:{tabId:target.id},func:fillPage,args:[target.url,details,pdf,approved]});
     byId("result").textContent = results[0]?.result || "No result. Review the employer page.";
   } catch (error) { byId("result").textContent = error.message || "Unable to fill this page."; }
   finally {
@@ -111,7 +119,7 @@ byId("form").addEventListener("submit", async event => {
     refreshControls();
   }
 });
-function fillPage(expectedUrl, details, pdf) {
+function fillPage(expectedUrl, details, pdf, approved = []) {
   if (location.href !== expectedUrl) return "Destination changed; nothing filled.";
   const isWorkday = /^[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com$/.test(location.hostname);
   const normalize = value => (value || "").trim().toLowerCase().replace(/\s+/g," ").replace(/[ *:]+$/g,"");
@@ -153,8 +161,34 @@ function fillPage(expectedUrl, details, pdf) {
     input.dispatchEvent(new Event("change",{bubbles:true}));
     if (input.value === value) filled.push(key);
   }
+  const approvedOptions={
+    "willing to relocate":["Yes","No","Depends on location"],
+    "willing to travel for work":["Yes","No","Depends on frequency"],
+    "typical notice period":["Immediately","Two weeks","Four weeks","Negotiable"],
+    "preferred work arrangement":["Remote","Hybrid","On-site","Flexible"]
+  };
+  const normalizeQuestion=value=>normalize(value).replace(/[?!]+$/,"");
+  for (const row of Array.isArray(approved)?approved.slice(0,4):[]) {
+    if (location.href!==expectedUrl) return "Destination changed; stop and review the page.";
+    if (!row || typeof row.label!=="string" || typeof row.answer!=="string") continue;
+    const key=normalizeQuestion(row.label);
+    if (!Object.hasOwn(approvedOptions,key) || !approvedOptions[key].includes(row.answer)) continue;
+    const selects=Array.from(scope.querySelectorAll("select")).filter(select => visibleField(select) && !select.multiple &&
+      label(select).length===1 && normalizeQuestion(label(select)[0])===key);
+    if (selects.length!==1) continue;
+    const select=selects[0];
+    const current=select.options[select.selectedIndex];
+    if (current && current.value && !current.disabled) continue;
+    const matches=Array.from(select.options).filter(option=>!option.disabled && option.value && option.textContent.trim()===row.answer);
+    if (matches.length!==1) continue;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(select,matches[0].value);
+    select.dispatchEvent(new Event("input",{bubbles:true}));
+    select.dispatchEvent(new Event("change",{bubbles:true}));
+    if (select.value===matches[0].value) filled.push("screening: "+key);
+  }
   let attached = false;
-  if (pdf && !isWorkday && location.href === expectedUrl) {
+  const allowAttachment=["boards.greenhouse.io","job-boards.greenhouse.io","job-boards.eu.greenhouse.io","jobs.lever.co","jobs.eu.lever.co","ats.rippling.com","jobs.ashbyhq.com"].includes(location.hostname);
+  if (pdf && allowAttachment && location.href === expectedUrl) {
     const candidates = inputs.filter(input => input.type==="file" && !input.disabled && input.isConnected && !input.files?.length && fieldKey(input)==="resume");
     if (candidates.length === 1) {
       const transfer = new DataTransfer();

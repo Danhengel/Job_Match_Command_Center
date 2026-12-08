@@ -1,7 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from base64 import b64encode
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from fastapi.responses import JSONResponse
 from collections import Counter
 from app.services.ai_resume import source_lines, FULL_DRAFT_PREFIXES
@@ -69,6 +69,7 @@ def get_review(application_id:int,user:User=Depends(get_current_user),db:Session
     return {"state":state,"application_status":app.status,"company":job.company,"title":job.title,
         "location":job.location,"salary":job.salary,"salary_floor":profile.salary_min,
         "employer_url":job.url if safe_employer_link(job.url) else None,
+        "browser_package_supported": bool(browser_job_key(job.url)),
         "confirmed_base_salary":review.confirmed_base_salary if review else None,
         "confirmation_reference":review.receipt_reference if review and state=="user_confirmed" else None}
 
@@ -102,6 +103,36 @@ def browser_job_key(url):
         parsed=urlsplit(url)
         host=parsed.hostname
         path=parsed.path.rstrip("/")
+        if re.search(r"%2e|%2f|%5c|%25",path,re.I) or any(s in {".",".."} for s in path.split("/")):
+            return None
+        uuid=r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+        query=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=100)
+        def one(name,pattern):
+            values=query.get(name,[])
+            return values[0] if len(values)==1 and re.fullmatch(pattern,values[0]) else None
+        if host=="workforcenow.adp.com":
+            if path not in {"/mascsr/default/mdf/recruitment/recruitment.html","/mascsr/applicant/mdf/recruitment/postLogin.html"}:
+                return None
+            cid=one("cid",uuid)
+            job_id=one("jobId",r"[0-9]{1,24}(?:_[0-9]{1,10})?")
+            cc=one("ccId",r"[0-9]+_[0-9]+")
+            if not cid or not job_id or ("ccId" in query and not cc):
+                return None
+            return host+"/"+cid.lower()+"/"+job_id+"/"+(cc or "")
+        if re.fullmatch(r"[a-z0-9-]+\.icims\.com",host or ""):
+            match=re.fullmatch(r"/jobs/([0-9]{1,20})/[A-Za-z0-9_.%~+-]+/(?:job|apply)",path)
+            return host+"/jobs/"+match.group(1) if match else None
+        if re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+){1,5}\.oraclecloud\.com",host or ""):
+            match=re.fullmatch(r"/hcmUI/CandidateExperience/[a-zA-Z-]+/sites/([A-Za-z0-9_-]+)/job/([A-Za-z0-9_-]+)(?:/apply)?",path)
+            return host+"/"+match.group(1)+"/job/"+match.group(2) if match else None
+        if host=="recruiting.ultipro.com":
+            match=re.fullmatch(r"/([A-Za-z0-9_-]+)/JobBoard/("+uuid+r")/(?:Opportunity/)?OpportunityDetail",path)
+            opportunity=one("opportunityId",uuid)
+            return host+"/"+match.group(1).lower()+"/"+match.group(2).lower()+"/"+opportunity.lower() if match and opportunity else None
+        if host in {"ats.rippling.com","jobs.ashbyhq.com"}:
+            middle="/jobs/" if host=="ats.rippling.com" else "/"
+            match=re.fullmatch(r"/([A-Za-z0-9_-]+)"+middle+"("+uuid+r")(?:/apply|/application)?",path)
+            return host+"/"+match.group(1)+"/"+match.group(2).lower() if match else None
         if re.fullmatch(r"[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com",host or ""):
             # Preserve tenant, career site and complete job path. Never bind
             # login, candidate-home, or arbitrary application URLs.
@@ -136,16 +167,20 @@ def browser_package(application_id:int,user:User=Depends(get_current_user),db:Se
     if blocker or (a,b)!=(review.resume_digest,review.job_digest) or review.salary_floor!=profile.salary_min:
         raise HTTPException(409,blocker or "Application has changed; review it again")
     if not browser_job_key(job.url):
-        raise HTTPException(409,"Browser packages currently support direct Greenhouse, Lever and recognized Workday postings only")
+        raise HTTPException(409,"This posting does not have a supported, unambiguous browser package destination. Use the full résumé PDF and employer form manually.")
     from app.api.routes.career_assistant import full_draft_pdf
     pdf=full_draft_pdf(app.tailoring_id,user,db).body
     if len(pdf)>5*1024*1024 or not pdf.startswith(b"%PDF-"):
         raise HTTPException(409,"Full résumé PDF exceeds browser package limits")
-    # Account identity is a suggestion only; the extension requires applicant confirmation.
+    from app.api.routes.screening import list_answers
+    approved_answers=[{"label":row["label"],"answer":row["answer"]} for row in list_answers(user,db)
+        if row["answer"] and row["answer"] in row["options"]]
+    # Account identity and saved screening answers require applicant confirmation.
     package={"format":"careernaviq.browser-package.v1","application_id":app.id,
         "company":job.company,"title":job.title,"employer_url":job.url,
         "expires_at":(datetime.now(timezone.utc)+timedelta(hours=1)).isoformat(),
         "contact":{"fullName":user.full_name,"email":user.email},
+        "screening_answers":approved_answers,
         "resume_base64":b64encode(pdf).decode("ascii")}
     return JSONResponse(package,headers={"Cache-Control":"no-store","Content-Disposition":f'attachment; filename="careernaviq-application-{app.id}.json"'})
 
@@ -158,6 +193,9 @@ def receipt(application_id:int,body:Receipt,user:User=Depends(get_current_user),
         raise HTTPException(409,"Approve the application before recording its submission")
     reference=body.confirmation_reference.strip()
     if len(reference)<5: raise HTTPException(422,"Enter a confirmation reference")
+    observed=re.match(r"Applicant-observed confirmation \| application (\d+) \|",reference)
+    if observed and int(observed.group(1))!=app.id:
+        raise HTTPException(409,"Confirmation evidence belongs to a different application")
     # Record the applicant's report, not an independently verified employer receipt.
     review.state="user_confirmed"
     review.receipt_reference=reference
@@ -165,5 +203,7 @@ def receipt(application_id:int,body:Receipt,user:User=Depends(get_current_user),
     app.status="applied"
     app.applied_at=review.confirmed_at
     app.next_action="Monitor recruiter response; submission reported by applicant."
+    if not app.next_action_at:
+        app.next_action_at=review.confirmed_at+timedelta(days=7)
     db.commit()
     return {"state":"user_confirmed","verified_by_employer":False}
