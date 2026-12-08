@@ -10,6 +10,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.models.job import Job
+from app.core.config import settings
 from app.services.web_discovery import validate_public_url
 
 
@@ -58,7 +59,7 @@ def classify_job_response(status_code: int, text: str = "") -> tuple[str, str]:
     for marker in CLOSED_MARKERS:
         if marker in normalized:
             return "closed", marker
-    return "open", "Page is reachable"
+    return "unknown", "Reachable page does not establish that the position is open"
 
 
 def _response_text(response: requests.Response) -> str:
@@ -79,6 +80,8 @@ def _response_text(response: requests.Response) -> str:
 
 
 def verify_job_url(url: str) -> dict:
+    if settings.environment != "development":
+        return {"status": "unknown", "reason": "External link checks are disabled pending safe network isolation", "final_url": ""}
     try:
         target = validate_public_url(url, resolve_dns=True)
     except Exception as exc:
@@ -96,7 +99,7 @@ def verify_job_url(url: str) -> dict:
                 "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
             },
             timeout=TIMEOUT,
-            allow_redirects=True,
+            allow_redirects=False,
             stream=True,
         )
         final_url = validate_public_url(response.url, resolve_dns=True)
@@ -168,6 +171,8 @@ def verify_stale_jobs(
     min_age_days: int = 7,
     recheck_hours: int = 24,
 ) -> dict:
+    if settings.environment != "development":
+        return {"checked": 0, "note": "External link checks disabled; employer opening must be verified manually"}
     now = datetime.utcnow()
     stale_before = now - timedelta(days=min_age_days)
     recheck_before = now - timedelta(hours=recheck_hours)

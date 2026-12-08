@@ -79,7 +79,10 @@ def get_json_url(url, params=None, headers=None):
         params=params,
         headers=merged,
         timeout=TIMEOUT,
+        allow_redirects=False,
     )
+    if 300 <= response.status_code < 400:
+        raise ValueError("Provider redirected; request not followed")
     response.raise_for_status()
     return response.json()
 
@@ -98,7 +101,10 @@ def post_json_url(url, payload, headers=None):
         json=payload,
         headers=merged,
         timeout=TIMEOUT,
+        allow_redirects=False,
     )
+    if 300 <= response.status_code < 400:
+        raise ValueError("Provider redirected; request not followed")
     response.raise_for_status()
     return response.json()
 

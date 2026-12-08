@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.automation import AutomationRun, Notification, SavedSearch
 from app.models.enterprise import CareerPageWatch
 from app.models.job import Job, JobMatch
@@ -241,14 +242,17 @@ def collect_saved_search_rows(
             "CareerOneStop / NLx is not configured for automated searches."
         )
 
-    if web_discovery.connector_capabilities().get("brave"):
+    if settings.environment == "development" and web_discovery.connector_capabilities().get("brave"):
         for title in titles:
             tasks.append(("Brave web discovery", web_discovery.brave_jobs, (title, location), False, None))
     else:
         coverage_notes.append("Brave web discovery is not configured for automated searches.")
 
     active_watches = [watch for watch in (watches or []) if watch.active]
-    tasks.extend(_watch_tasks(active_watches))
+    if settings.environment == "development":
+        tasks.extend(_watch_tasks(active_watches))
+    elif active_watches:
+        coverage_notes.append("Custom career page fetches disabled pending safe network isolation.")
 
     rows: list[dict] = []
     errors: list[str] = []

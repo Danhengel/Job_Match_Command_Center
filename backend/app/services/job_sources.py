@@ -134,6 +134,15 @@ def query_matches(row, query):
     reraise=True,
 )
 def get_json_url(url, params=None, headers=None):
+    from urllib.parse import urlsplit
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    allowed = {"remotive.com", "remoteok.com", "jobicy.com", "himalayas.app",
+               "boards-api.greenhouse.io", "api.lever.co", "api.ashbyhq.com",
+               "api.smartrecruiters.com", "www.workable.com", "jsearch.p.rapidapi.com"}
+    if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.port not in (None, 443)
+            or not (host in allowed or re.fullmatch(r"[a-z0-9-]+\.recruitee\.com", host))):
+        raise ValueError("Job source must use an approved provider API")
     merged = dict(HEADERS)
     if headers:
         merged.update(headers)
@@ -142,7 +151,10 @@ def get_json_url(url, params=None, headers=None):
         params=params,
         headers=merged,
         timeout=TIMEOUT,
+        allow_redirects=False,
     )
+    if 300 <= response.status_code < 400:
+        raise ValueError("Provider redirected; request not followed")
     response.raise_for_status()
     return response.json()
 

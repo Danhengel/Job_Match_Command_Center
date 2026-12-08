@@ -152,13 +152,17 @@ def get_json_url(url, params=None, headers=None):
         "Accept": "application/json",
     }
     merged.update(headers or {})
-    response = requests.get(url, params=params, headers=merged, timeout=TIMEOUT)
+    response = requests.get(url, params=params, headers=merged, timeout=TIMEOUT, allow_redirects=False)
+    if 300 <= response.status_code < 400:
+        raise ValueError("Provider redirected; request not followed")
     response.raise_for_status()
     return response.json()
 
 
 @retry(stop=stop_after_attempt(2), wait=wait_exponential(multiplier=0.5, min=0.5, max=2))
 def get_html_url(url: str) -> tuple[str, str]:
+    if settings.environment != "development":
+        raise ValueError("Arbitrary career-page fetching is disabled until safe network isolation is available")
     target = validate_public_url(url, resolve_dns=True)
     response = requests.get(
         target,
@@ -167,9 +171,11 @@ def get_html_url(url: str) -> tuple[str, str]:
             "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
         },
         timeout=TIMEOUT,
-        allow_redirects=True,
+        allow_redirects=False,
         stream=True,
     )
+    if 300 <= response.status_code < 400:
+        raise ValueError("Career page redirected; request not followed")
     response.raise_for_status()
     final_url = validate_public_url(response.url, resolve_dns=True)
     if "html" not in (response.headers.get("Content-Type") or "").lower():

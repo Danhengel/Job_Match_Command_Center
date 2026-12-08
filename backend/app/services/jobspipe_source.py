@@ -179,7 +179,10 @@ def post_json(payload: dict) -> dict:
         json=payload,
         headers=headers,
         timeout=TIMEOUT,
+        allow_redirects=False,
     )
+    if 300 <= response.status_code < 400:
+        raise ValueError("Provider redirected; request not followed")
     response.raise_for_status()
     return response.json()
 
