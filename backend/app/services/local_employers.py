@@ -14,9 +14,9 @@ from app.services.job_sources import employer_catalog
 
 CENTER = (27.9475, -82.4584)  # downtown Tampa reference point
 RADIUS = 25
-CACHE_KEY = "local-employers:tampa:25:v1"
+CACHE_KEY = "local-employers:tampa:25:v2"
 FDIC = "https://api.fdic.gov/banks/locations"
-DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts/RealEstateCorpLicense.csv"
+DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts//RealEstateCorpLicense.csv"
 ZCTA = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_zcta_national.zip"
 
 def distance_miles(lat, lon):
@@ -45,8 +45,8 @@ def fdic_banks():
     banks={}
     offset=0
     while True:
-        data=json.loads(_download(FDIC,{"filters":"STALP:FL AND LATITUDE:[27.58 TO 28.32] AND LONGITUDE:[-82.88 TO -82.03]",
-            "fields":"NAME,CERT,CITY,STALP,ZIP,LATITUDE,LONGITUDE","limit":1000,"offset":offset,"format":"json"}))
+        data=json.loads(_download(FDIC,{"filters":"STALP:FL",
+            "fields":"NAME,CERT,CITY,STALP,ZIP,LATITUDE,LONGITUDE","limit":1000,"offset":offset,"sort_by":"UNINUM","sort_order":"ASC","format":"json"}))
         records=data.get("data")
         if not isinstance(records,list):
             raise ValueError("Unexpected FDIC format")
@@ -69,13 +69,15 @@ def fdic_banks():
             break
         if offset>=20000:
             raise ValueError("Unexpected registry pagination")
+    if not banks:
+        raise ValueError("FDIC statewide query yielded no local institutions")
     return list(banks.values())
 
 def zip_points():
     result={}
-    with zipfile.ZipFile(io.BytesIO(_download(ZCTA,cap=3_000_000))) as archive:
+    with zipfile.ZipFile(io.BytesIO(_download(ZCTA,cap=10_000_000))) as archive:
         files=[i for i in archive.infolist() if i.filename.lower().endswith(".txt")]
-        if len(files)!=1 or files[0].file_size>15_000_000:
+        if len(files)!=1 or files[0].file_size>30_000_000:
             raise ValueError("Unexpected Census file")
         with archive.open(files[0]) as raw:
             for row in csv.DictReader(io.TextIOWrapper(raw,encoding="utf-8-sig"),delimiter="\t"):
@@ -89,12 +91,15 @@ def zip_points():
 def real_estate_firms():
     points=zip_points()
     firms={}
-    data=_download(DBPR,cap=64_000_000).decode("utf-8-sig",errors="replace")
+    data=_download(DBPR,cap=128_000_000).decode("utf-8-sig",errors="replace")
     valid=0
     for row in csv.reader(io.StringIO(data)):
-        if len(row)<14 or row[0].strip() not in {"2502","2503","2504","2510"}:
+        if len(row)<14 or not row[0].strip().isdigit():
             continue
         valid+=1
+        # Dedicated corporation/partnership/branch extract, not individual licensees.
+        if row[3].strip().upper() not in {"CQ","PR","BO","BR","CO","RE CORPORATION","RE PARTNERSHIP","RE BRANCH OFFICE"} and row[0].strip() not in {"2502","2503","2504","2510"}:
+            continue
         if row[8].strip().upper()!="FL" or row[12].strip().upper() not in {"C","CURRENT"} or row[13].strip().upper() not in {"A","ACTIVE"}:
             continue
         name=(row[1] or "").strip()
@@ -108,8 +113,8 @@ def real_estate_firms():
         entry=firms.setdefault(key,{"name":name,"category":"Real estate business","source":"Florida DBPR","location_precision":"ZIP-area representative point; address unverified","distance_miles":round(dist,2),"local_offices":0})
         entry["local_offices"]+=1
         entry["distance_miles"]=min(entry["distance_miles"],round(dist,2))
-    if not valid:
-        raise ValueError("Unrecognized DBPR entity file")
+    if not valid or not firms:
+        raise ValueError("DBPR file yielded no eligible local corporations; check layout and status codes")
     return list(firms.values())
 
 def discover_local_employers():

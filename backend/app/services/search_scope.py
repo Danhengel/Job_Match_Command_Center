@@ -13,13 +13,19 @@ TAMPA_MARKET = (
     "sun city center", "wimauma", "odessa", "oldsmar", "safety harbor",
     "dunedin", "palm harbor", "tarpon springs", "new port richey",
     "port richey", "holiday", "trinity", "pinellas park", "largo",
-    "seminole", "belleair", "bradenton", "palmetto", "lakeland",
-    "zephyrhills", "dade city", "sarasota", "hillsborough county",
-    "pinellas county", "pasco county",
+    "seminole", "belleair",
+    "zephyrhills",
 )
 
 def _normalize(value):
     return " ".join(re.findall(r"[a-z0-9]+", (value or "").lower()))
+
+# City names are discovery hints, not exact office coordinates.
+# Counties, large metros and boundary communities need address verification.
+BOUNDARY_OR_BROAD = ("bradenton", "palmetto", "lakeland", "dade city", "sarasota",
+                     "hillsborough county", "pinellas county", "pasco county",
+                     "new port richey", "port richey", "tarpon springs", "holiday",
+                     "zephyrhills", "plant city", "sun city center", "tampa bay")
 
 def location_bucket(location, remote, home_location):
     if remote:
@@ -30,6 +36,8 @@ def location_bucket(location, remote, home_location):
     home = _normalize((home_location or "").split(",")[0])
     aliases = TAMPA_MARKET if home in {"tampa", "tampa bay", "riverview"} else (home,)
     padded = " " + normalized + " "
+    if home in {"tampa", "tampa bay", "riverview"} and any(" " + alias + " " in padded for alias in BOUNDARY_OR_BROAD):
+        return "unverified"
     if any(alias and " " + alias + " " in padded for alias in aliases):
         return "local"
     if normalized in {"fl", "florida", "united states", "us", "usa", "hybrid", "onsite", "on site", "multiple locations"}:

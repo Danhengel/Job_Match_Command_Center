@@ -17,6 +17,14 @@ def test_dbpr_only_active_businesses(monkeypatch):
     monkeypatch.setattr(local,"zip_points",lambda:{"33602":local.CENTER,"33801":(28.10,-81.95)})
     def record(code,name,zip_code,status="A"):
         return ",".join([code,name,"","CQ","","","","Tampa","FL",zip_code,"Hillsborough","123","C",status])
-    data="\n".join([record("2502","Example LLC","33602"),record("2502","Inactive LLC","33602","I"),record("2501","Individual","33602"),record("2502","Outside LLC","33801")])
+    data="\n".join([record("2502","Example LLC","33602"),record("2502","Inactive LLC","33602","I"),record("2501","Individual","33602").replace(",CQ,",",SL,"),record("2502","Outside LLC","33801")])
     monkeypatch.setattr(local,"_download",lambda *a,**k:data.encode())
     assert [x["name"] for x in local.real_estate_firms()]==["Example LLC"]
+
+
+def test_boundary_city_is_not_confirmed_local():
+    from app.services.search_scope import location_bucket
+    assert location_bucket("Sarasota, FL",False,"Tampa, FL")=="unverified"
+    assert location_bucket("Plant City, FL",False,"Tampa, FL")=="unverified"
+    assert location_bucket("Tampa, FL",False,"Tampa, FL")=="local"
+    assert location_bucket("Chicago, IL",False,"Tampa, FL")=="outside"
