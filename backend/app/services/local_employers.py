@@ -7,6 +7,7 @@ import io
 import json
 import math
 import re
+import zipfile
 import requests
 from datetime import datetime, timezone
 from app.services.cache_service import get_json, set_json
@@ -14,13 +15,22 @@ from app.services.job_sources import employer_catalog
 
 CENTER = (27.9475, -82.4584)  # downtown Tampa reference point
 RADIUS = 25
-CACHE_KEY = "local-employers:tampa:25:v6"
+CACHE_KEY = "local-employers:tampa:25:v7"
 FDIC = "https://api.fdic.gov/banks/locations"
 DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts/RealEstateCorpLicense.csv"
 ZCTA = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_ACS2026/MapServer/2/query"
 
 CU_BASE="https://creditunions.online/data/downloads/"
 CU_MANIFEST=CU_BASE+"manifest.json"
+
+OFR_FILES = {
+    "Mortgage broker": "https://real.flofr.com/Public/MBR/MortgageFirms_MBR-MBRB_Monthly.zip",
+    "Mortgage lender": "https://real.flofr.com/Public/MLD/MortgageFirms_MLD-MLDB_Monthly.zip",
+    "Consumer finance": "https://real.flofr.com/Public/CASFCF/CF_Business_Monthly.zip",
+    "Sales finance": "https://real.flofr.com/Public/CASFCF/SF_Business_Monthly.zip",
+    "Securities and investment advisory (A-I)": "https://real.flofr.com/Public/SECURITY/Firms_Branches_AI_Monthly.zip",
+    "Securities and investment advisory (J-Z)": "https://real.flofr.com/Public/SECURITY/Firms_Branches_JZ_Monthly.zip",
+}
 
 def distance_miles(lat, lon):
     a,b = map(math.radians,CENTER)
@@ -29,7 +39,7 @@ def distance_miles(lat, lon):
     return 3958.76*2*math.asin(math.sqrt(min(1,max(0,h))))
 
 def _download(url, params=None, cap=32_000_000):
-    if url not in {FDIC,DBPR,ZCTA,CU_MANIFEST} and not re.fullmatch(re.escape(CU_BASE)+r"ncua-(?:5300|branches)-[0-9]{4}-[0-9]{2}\.csv",url):
+    if url not in {FDIC,DBPR,ZCTA,CU_MANIFEST,*OFR_FILES.values()} and not re.fullmatch(re.escape(CU_BASE)+r"ncua-(?:5300|branches)-[0-9]{4}-[0-9]{2}\.csv",url):
         raise ValueError("Unknown registry URL")
     with requests.Session() as session:
         session.trust_env=False
@@ -182,13 +192,72 @@ def credit_unions():
         raise ValueError("No local credit union records")
     return list(result.values())
 
+def ofr_entities(category):
+    """Business-only public registration downloads; never ingest individual loan originators."""
+    points=zip_points()
+    entities={}
+    payload=_download(OFR_FILES[category],cap=48_000_000)
+    aliases={
+        "name":("businessname","legalname","companyname","firmname","licenseename","entityname","organizationname","registrantname","name"),
+        "state":("businessstate","physicalstate","locationstate","addressstate","branchstate","state","statecode"),
+        "zip":("businesszip","physicalzip","physicalzipcode","locationzip","branchzip","zipcode","zip","postalcode"),
+        "status":("licensestatus","registrationstatus","currentstatus","statusdescription","licensestatusdescription","status"),
+    }
+    def norm(s):
+        return re.sub(r"[^a-z0-9]","",str(s or "").lower())
+    recognized=0
+    active=0
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        for member in archive.infolist():
+            if member.is_dir() or not member.filename.lower().endswith((".csv",".txt",".tsv")):
+                continue
+            if member.file_size>160_000_000:
+                raise ValueError("OFR file exceeds decompression limit")
+            with archive.open(member) as raw:
+                content=raw.read().decode("utf-8-sig",errors="replace")
+            try:
+                dialect=csv.Sniffer().sniff(content[:10000],delimiters=",\t|")
+            except csv.Error:
+                dialect=csv.excel
+            reader=csv.DictReader(io.StringIO(content),dialect=dialect)
+            header={norm(h):h for h in (reader.fieldnames or [])}
+            columns={k:next((header[x] for x in names if x in header),None) for k,names in aliases.items()}
+            if not all(columns.values()):
+                continue
+            recognized+=1
+            for row in reader:
+                if str(row.get(columns["state"],"")).strip().upper() not in {"FL","FLORIDA"}:
+                    continue
+                status=norm(row.get(columns["status"]))
+                if status not in {"active","approved","approvedactive","licensed","registered","current"}:
+                    continue
+                active+=1
+                name=str(row.get(columns["name"],"")).strip()
+                point=points.get(str(row.get(columns["zip"],"")).strip()[:5])
+                if not name or not point:
+                    continue
+                dist=distance_miles(*point)
+                if dist>RADIUS:
+                    continue
+                key=" ".join(name.casefold().split())
+                entry=entities.setdefault(key,{"name":name,"category":category,"source":"Florida OFR","source_url":"https://flofr.gov/education/public-information/registration-data-download","location_precision":"ZIP-area representative point; address unverified","distance_miles":round(dist,2),"local_offices":0})
+                entry["local_offices"]+=1
+                entry["distance_miles"]=min(entry["distance_miles"],round(dist,2))
+    if not recognized:
+        raise ValueError("OFR unrecognized archive columns or format")
+    if not active:
+        raise ValueError("OFR no recognized active Florida licenses")
+    return list(entities.values())
+
 def discover_local_employers():
     previous=get_json(CACHE_KEY)
     if previous:
         return previous
     rows=[]
     statuses=[]
-    for source,loader in (("FDIC",fdic_banks),("Florida DBPR",real_estate_firms),("NCUA via Credit Union Ledger",credit_unions)):
+    loaders=[("FDIC",fdic_banks),("Florida DBPR",real_estate_firms),("NCUA via Credit Union Ledger",credit_unions)]
+    loaders.extend(("Florida OFR / "+category,lambda category=category:ofr_entities(category)) for category in OFR_FILES)
+    for source,loader in loaders:
         try:
             found=loader()
             rows.extend(found)

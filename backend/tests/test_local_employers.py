@@ -67,3 +67,16 @@ def test_credit_union_branch_join(monkeypatch):
     assert len(result)==1
     assert result[0]["name"]=="Example CU"
     assert result[0]["local_offices"]==2
+
+
+def test_ofr_business_import(monkeypatch):
+    import io,zipfile
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,"w") as archive:
+        archive.writestr("business.csv","Business Name,State,Zip Code,License Status\nExample Lender LLC,FL,33602,Active\nOutside Lender LLC,FL,33801,Active\nInactive Lender LLC,FL,33602,Inactive\nExample Lender LLC,FL,33602,Approved\n")
+    monkeypatch.setattr(local,"_download",lambda *a,**k:buf.getvalue())
+    monkeypatch.setattr(local,"zip_points",lambda:{"33602":local.CENTER,"33801":(28.1,-81.95)})
+    rows=local.ofr_entities("Mortgage lender")
+    assert len(rows)==1
+    assert rows[0]["name"]=="Example Lender LLC"
+    assert rows[0]["local_offices"]==2
