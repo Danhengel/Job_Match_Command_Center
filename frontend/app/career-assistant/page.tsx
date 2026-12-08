@@ -62,7 +62,7 @@ export default function CareerAssistant(){
   const items=queue?.items.filter(j=>filter==="all"|| (filter==="remote"?j.remote:!j.remote))||[];
   return <main>
     <header><p>PERSONAL CAREER COMMAND CENTER</p><h1>Career assistant</h1><p>Review matches, prepare evidence-based drafts and track opportunities. No application is submitted from this page.</p></header>
-    <div className="row wrap"><Link className="button secondary" href="/jobs">Find jobs</Link><Link className="button secondary" href="/applications">Application tracker</Link><Link className="button secondary" href="/screening-answers">Screening preferences</Link></div>
+    <div className="row wrap"><Link className="button secondary" href="/jobs">Find jobs</Link><Link className="button secondary" href="/applications">Application tracker</Link><Link className="button secondary" href="/screening-answers">Screening preferences</Link><Link className="button secondary" href="/getting-started">Install application assistant</Link></div>
     <section className="executive-panel">
       <h2>Ask your career assistant</h2>
       <p>Ask about saved career records. Chat is read-only and does not start searches or submit applications.</p>
