@@ -14,9 +14,9 @@ from app.services.job_sources import employer_catalog
 
 CENTER = (27.9475, -82.4584)  # downtown Tampa reference point
 RADIUS = 25
-CACHE_KEY = "local-employers:tampa:25:v3"
+CACHE_KEY = "local-employers:tampa:25:v4"
 FDIC = "https://api.fdic.gov/banks/locations"
-DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts//RealEstateCorpLicense.csv"
+DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts/RealEstateCorpLicense.csv"
 ZCTA = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_zcta_national.zip"
 
 def distance_miles(lat, lon):
@@ -32,7 +32,7 @@ def _download(url, params=None, cap=32_000_000):
         session.trust_env=False
         with session.get(url,params=params,timeout=(10,60),allow_redirects=False,stream=True) as r:
             if 300<=r.status_code<400:
-                raise ValueError("Registry redirect refused")
+                raise ValueError("Registry redirect refused: "+("DBPR" if url==DBPR else "Census" if url==ZCTA else "FDIC"))
             r.raise_for_status()
             data=bytearray()
             for chunk in r.iter_content(65536):
@@ -83,16 +83,29 @@ def zip_points():
             for row in csv.DictReader(io.TextIOWrapper(raw,encoding="utf-8-sig"),delimiter="\t"):
                 row={k.strip():v.strip() for k,v in row.items() if k and isinstance(v,str)}
                 if row.get("GEOID","").startswith(("33","34")):
-                    result[row["GEOID"]]=(float(row["INTPTLAT"]),float(row["INTPTLONG"]))
+                    try:
+                        lat,lon=float(row["INTPTLAT"]),float(row["INTPTLONG"])
+                    except (ValueError,KeyError,TypeError):
+                        continue
+                    if math.isfinite(lat) and math.isfinite(lon):
+                        result[row["GEOID"]]=(lat,lon)
     if not result:
         raise ValueError("No Florida ZIP-area reference points")
     return result
 
 def real_estate_firms():
-    points=zip_points()
+    try:
+        points=zip_points()
+    except Exception as exc:
+        raise ValueError("Census ZIP lookup failed: "+type(exc).__name__) from exc
     firms={}
-    data=_download(DBPR,cap=128_000_000).decode("utf-8-sig",errors="replace")
+    try:
+        data=_download(DBPR,cap=128_000_000).decode("utf-8-sig",errors="replace")
+    except Exception as exc:
+        raise ValueError("DBPR download failed: "+type(exc).__name__) from exc
     valid=0
+    active_florida=0
+    zip_matched=0
     for row in csv.reader(io.StringIO(data)):
         if len(row)<14:
             continue
@@ -104,10 +117,12 @@ def real_estate_firms():
         valid+=1
         if row[8].strip().upper()!="FL" or row[12].strip().upper() not in {"C","CURRENT"} or row[13].strip().upper() not in {"A","ACTIVE"}:
             continue
+        active_florida+=1
         name=(row[1] or "").strip()
         point=points.get(row[9].strip()[:5])
         if not name or not point:
             continue
+        zip_matched+=1
         dist=distance_miles(*point)
         if dist>RADIUS:
             continue
@@ -116,7 +131,7 @@ def real_estate_firms():
         entry["local_offices"]+=1
         entry["distance_miles"]=min(entry["distance_miles"],round(dist,2))
     if not valid or not firms:
-        raise ValueError("DBPR file yielded no eligible local corporations; check layout and status codes")
+        raise ValueError(f"DBPR parser counts: licensed={valid}, active_florida={active_florida}, ZIP_matches={zip_matched}")
     return list(firms.values())
 
 def discover_local_employers():
@@ -131,7 +146,11 @@ def discover_local_employers():
             rows.extend(found)
             statuses.append({"source":source,"status":"success","entities":len(found)})
         except Exception as exc:
-            statuses.append({"source":source,"status":"failed","error_type":type(exc).__name__})
+            status={"source":source,"status":"failed","error_type":type(exc).__name__}
+            # Only these fixed diagnostics are safe to log; never raw provider responses.
+            if source=="Florida DBPR" and type(exc) is ValueError and str(exc).startswith(("Census ZIP lookup failed: ","DBPR download failed: ","DBPR parser counts: ")):
+                status["diagnostic"]=str(exc)
+            statuses.append(status)
     boards={ " ".join(x["name"].casefold().split()) for group in employer_catalog().values() for x in group if isinstance(x,dict) and x.get("name") }
     for row in rows:
         row["catalog_name_match"]=" ".join(row["name"].casefold().split()) in boards
