@@ -25,7 +25,7 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 def create_access_token(user_id: int) -> str:
     expires = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_minutes)
-    return jwt.encode({"sub": str(user_id), "exp": expires}, settings.secret_key, algorithm="HS256")
+    return jwt.encode({"sub": str(user_id), "exp": expires, "purpose": "access"}, settings.secret_key, algorithm="HS256")
 
 def password_hash_fingerprint(password_hash: str) -> str:
     return sha256(password_hash.encode("utf-8")).hexdigest()[:24]
@@ -55,6 +55,8 @@ def decode_password_reset_token(token: str) -> tuple[int, str]:
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+        if payload.get("purpose") != "access":
+            raise ValueError("Wrong token purpose")
         user_id = int(payload["sub"])
     except (JWTError, KeyError, ValueError):
         raise HTTPException(status_code=401, detail="Invalid authentication token")
