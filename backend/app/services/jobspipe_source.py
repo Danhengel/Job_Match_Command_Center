@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 
 import requests
@@ -137,7 +138,7 @@ def normalize_titles(query: str | list[str]) -> list[str]:
             for value in values
             if str(value or "").strip()
         )
-    )[:12]
+    )[:60]
 
 
 def normalize_location(value) -> tuple[str, bool]:
@@ -201,6 +202,7 @@ def jobs(
     location: str = "",
     sources: list[str] | tuple[str, ...] | None = None,
     limit: int = 25,
+    paginate: bool = False,
 ) -> list[dict]:
     if not configured():
         raise RuntimeError("JobsPipe requires JOBSPIPE_API_KEY.")
@@ -223,7 +225,6 @@ def jobs(
             "job_country_code_or": ["US"],
             "posted_at_max_age_days": 30,
             "limit": result_limit,
-            "include_total_results": True,
             "status": "active",
         }
         if normalized_sources:
@@ -233,10 +234,40 @@ def jobs(
         elif "tampa" in (location or "").lower():
             from app.services.search_scope import TAMPA_MARKET
             payload["job_location_or"] = list(TAMPA_MARKET)
+            payload["region_or"] = ["US-FL"]
             payload["remote"] = False
 
-        data = post_json(payload)
-        items = data.get("data", []) if isinstance(data, dict) else []
+        items = []
+        cursor = None
+        seen_cursors = set()
+        max_pages = max(1, min(1000, int(os.getenv("JOBSPIPE_MAX_PAGES_PER_QUERY", "40")))) if paginate else 1
+        log = logging.getLogger("uvicorn.error")
+        for _ in range(max_pages):
+            page = dict(payload)
+            if cursor:
+                page["cursor"] = cursor
+            try:
+                data = post_json(page)
+            except Exception:
+                if not items:
+                    raise
+                log.warning("JobsPipe %s: partial results; provider stopped pagination", ",".join(normalized_sources))
+                break
+            batch = data.get("data", [])
+            if not isinstance(batch, list):
+                raise ValueError("Unexpected JobsPipe response")
+            items.extend(batch)
+            meta = data.get("metadata") or {}
+            cursor = meta.get("next_cursor")
+            if not paginate or not cursor:
+                break
+            if cursor in seen_cursors or meta.get("credits_remaining") == 0:
+                log.warning("JobsPipe %s: partial results; repeated cursor or credit quota exhausted", ",".join(normalized_sources))
+                break
+            seen_cursors.add(cursor)
+        else:
+            if cursor:
+                log.warning("JobsPipe %s: partial results; configured page budget reached", ",".join(normalized_sources))
         rows: list[dict] = []
 
         for item in items:
@@ -324,7 +355,7 @@ def jobs(
     cache_sources = ",".join(normalized_sources) or "all"
     cache_titles = "|".join(value.lower() for value in titles)
     return cached(
-        f"jobs:jobspipe:v3:{cache_sources}:{result_limit}:{cache_titles}:{cache_location}",
+        f"jobs:jobspipe:v4:{cache_sources}:{result_limit}:{paginate}:{cache_titles}:{cache_location}",
         load,
         3600,
     )

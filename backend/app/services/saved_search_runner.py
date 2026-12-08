@@ -184,39 +184,13 @@ def collect_saved_search_rows(
         coverage_notes.append("JSearch / Google Jobs requires RAPIDAPI_KEY; provider skipped.")
 
     if jobspipe_source.configured():
-        tasks.append(
-            (
-                "JobsPipe broad coverage",
-                jobspipe_source.jobs,
-                (titles, location, None, BROAD_JOBSPIPE_LIMIT),
-                False,
-                None,
-            )
-        )
-        for source_key, label in jobspipe_source.MAJOR_BOARD_SOURCES.items():
-            tasks.append(
-                (
-                    f"JobsPipe / {label}",
-                    jobspipe_source.jobs,
-                    (titles, location, [source_key], MAJOR_BOARD_LIMIT),
-                    False,
-                    None,
+        # Prioritize the requested boards without spending credits on unrelated boards.
+        for source_key in ("linkedin", "indeed"):
+            for i in range(0, len(titles), 60):
+                tasks.append(
+                    (f"JobsPipe / {jobspipe_source.MAJOR_BOARD_SOURCES[source_key]}",
+                     jobspipe_source.jobs, (titles[i:i+60], location, [source_key], 25, True), False, None)
                 )
-            )
-        tasks.append(
-            (
-                "JobsPipe / expanded major boards",
-                jobspipe_source.jobs,
-                (
-                    titles,
-                    location,
-                    list(jobspipe_source.EXPANDED_BOARD_SOURCES),
-                    EXPANDED_BOARD_LIMIT,
-                ),
-                False,
-                None,
-            )
-        )
     else:
         coverage_notes.append("JobsPipe is not configured for automated searches.")
 
