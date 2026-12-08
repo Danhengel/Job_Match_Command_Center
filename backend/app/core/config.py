@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://jobmatch:jobmatch@db:5432/jobmatch"
     frontend_url: str = "http://localhost:3000"
     access_token_minutes: int = 1440
+    registration_enabled: bool = True
+    scheduler_enabled: bool = True
     redis_url: str = "redis://redis:6379/0"
     rapidapi_key: str = ""
     brave_search_api_key: str = ""
@@ -26,3 +28,5 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+if settings.environment != 'development' and (len(settings.secret_key) < 32 or settings.secret_key == 'replace-this-secret'):
+    raise RuntimeError('A strong SECRET_KEY is required outside development')
