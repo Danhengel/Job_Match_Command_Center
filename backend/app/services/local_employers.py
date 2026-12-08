@@ -15,7 +15,7 @@ from app.services.job_sources import employer_catalog
 
 CENTER = (27.9475, -82.4584)  # downtown Tampa reference point
 RADIUS = 25
-CACHE_KEY = "local-employers:tampa:25:v7"
+CACHE_KEY = "local-employers:tampa:25:v8"
 FDIC = "https://api.fdic.gov/banks/locations"
 DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts/RealEstateCorpLicense.csv"
 ZCTA = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/tigerWMS_ACS2026/MapServer/2/query"
@@ -24,12 +24,12 @@ CU_BASE="https://creditunions.online/data/downloads/"
 CU_MANIFEST=CU_BASE+"manifest.json"
 
 OFR_FILES = {
-    "Mortgage broker": "https://real.flofr.com/Public/MBR/MortgageFirms_MBR-MBRB_Monthly.zip",
-    "Mortgage lender": "https://real.flofr.com/Public/MLD/MortgageFirms_MLD-MLDB_Monthly.zip",
-    "Consumer finance": "https://real.flofr.com/Public/CASFCF/CF_Business_Monthly.zip",
-    "Sales finance": "https://real.flofr.com/Public/CASFCF/SF_Business_Monthly.zip",
-    "Securities and investment advisory (A-I)": "https://real.flofr.com/Public/SECURITY/Firms_Branches_AI_Monthly.zip",
-    "Securities and investment advisory (J-Z)": "https://real.flofr.com/Public/SECURITY/Firms_Branches_JZ_Monthly.zip",
+    "Mortgage broker": "https://real.flofr.gov/Public/MBR/MortgageFirms_MBR-MBRB_Monthly.zip",
+    "Mortgage lender": "https://real.flofr.gov/Public/MLD/MortgageFirms_MLD-MLDB_Monthly.zip",
+    "Consumer finance": "https://real.flofr.gov/Public/CASFCF/CF_Business_Monthly.zip",
+    "Sales finance": "https://real.flofr.gov/Public/CASFCF/SF_Business_Monthly.zip",
+    "Securities and investment advisory (A-I)": "https://real.flofr.gov/Public/SECURITY/Firms_Branches_AI_Monthly.zip",
+    "Securities and investment advisory (J-Z)": "https://real.flofr.gov/Public/SECURITY/Firms_Branches_JZ_Monthly.zip",
 }
 
 def distance_miles(lat, lon):
@@ -196,7 +196,10 @@ def ofr_entities(category):
     """Business-only public registration downloads; never ingest individual loan originators."""
     points=zip_points()
     entities={}
-    payload=_download(OFR_FILES[category],cap=48_000_000)
+    try:
+        payload=_download(OFR_FILES[category],cap=48_000_000)
+    except Exception as exc:
+        raise ValueError("OFR archive download failed: "+type(exc).__name__) from exc
     aliases={
         "name":("businessname","legalname","companyname","firmname","licenseename","entityname","organizationname","registrantname","name"),
         "state":("businessstate","physicalstate","locationstate","addressstate","branchstate","state","statecode"),
@@ -207,6 +210,8 @@ def ofr_entities(category):
         return re.sub(r"[^a-z0-9]","",str(s or "").lower())
     recognized=0
     active=0
+    seen_columns=set()
+    recognized_status=set()
     with zipfile.ZipFile(io.BytesIO(payload)) as archive:
         for member in archive.infolist():
             if member.is_dir() or not member.filename.lower().endswith((".csv",".txt",".tsv")):
@@ -222,6 +227,7 @@ def ofr_entities(category):
             reader=csv.DictReader(io.StringIO(content),dialect=dialect)
             header={norm(h):h for h in (reader.fieldnames or [])}
             columns={k:next((header[x] for x in names if x in header),None) for k,names in aliases.items()}
+            seen_columns.update(k for k,v in columns.items() if v)
             if not all(columns.values()):
                 continue
             recognized+=1
@@ -229,6 +235,8 @@ def ofr_entities(category):
                 if str(row.get(columns["state"],"")).strip().upper() not in {"FL","FLORIDA"}:
                     continue
                 status=norm(row.get(columns["status"]))
+                if status in {"active","approved","approvedactive","licensed","registered","current","inactive","terminated","expired","withdrawn","pending"}:
+                    recognized_status.add(status)
                 if status not in {"active","approved","approvedactive","licensed","registered","current"}:
                     continue
                 active+=1
@@ -244,9 +252,9 @@ def ofr_entities(category):
                 entry["local_offices"]+=1
                 entry["distance_miles"]=min(entry["distance_miles"],round(dist,2))
     if not recognized:
-        raise ValueError("OFR unrecognized archive columns or format")
+        raise ValueError("OFR recognized column types: "+",".join(sorted(seen_columns)))
     if not active:
-        raise ValueError("OFR no recognized active Florida licenses")
+        raise ValueError("OFR recognized Florida status categories: "+",".join(sorted(recognized_status)))
     return list(entities.values())
 
 def discover_local_employers():
@@ -266,6 +274,8 @@ def discover_local_employers():
             status={"source":source,"status":"failed","error_type":type(exc).__name__}
             # Only these fixed diagnostics are safe to log; never raw provider responses.
             if source=="Florida DBPR" and type(exc) is ValueError and str(exc).startswith(("Census ZIP lookup failed: ","DBPR download failed: ","DBPR parser counts: ")):
+                status["diagnostic"]=str(exc)
+            if source.startswith("Florida OFR / ") and type(exc) is ValueError and str(exc).startswith(("OFR archive download failed: ","OFR recognized column types: ","OFR recognized Florida status categories: ")):
                 status["diagnostic"]=str(exc)
             statuses.append(status)
     boards={ " ".join(x["name"].casefold().split()) for group in employer_catalog().values() for x in group if isinstance(x,dict) and x.get("name") }
