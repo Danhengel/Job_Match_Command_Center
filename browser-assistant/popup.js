@@ -1,0 +1,88 @@
+"use strict";
+const allowedHosts = new Set(["boards.greenhouse.io","job-boards.greenhouse.io","job-boards.eu.greenhouse.io","jobs.lever.co","jobs.eu.lever.co"]);
+function supported(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || u.username || u.password || u.port || !allowedHosts.has(u.hostname)) return false;
+    return u.hostname.includes("greenhouse") ? /^\/[a-zA-Z0-9_-]+\/jobs\/\d+\/?$/.test(u.pathname) : /^\/[a-zA-Z0-9_-]+\/[0-9a-f-]{36}\/apply\/?$/i.test(u.pathname);
+  } catch { return false; }
+}
+const byId = id => document.getElementById(id);
+let target = null;
+async function initialize() {
+  const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+  if (!tab || !supported(tab.url)) {
+    byId("destination").textContent = "Open a supported Greenhouse job page or Lever /apply page first.";
+    return;
+  }
+  target = {id:tab.id,url:tab.url};
+  byId("destination").textContent = "Destination: " + tab.url;
+  byId("fill").disabled = false;
+}
+byId("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!target || !byId("consent").checked) {
+    byId("result").textContent = "Confirm the destination and authorization first.";
+    return;
+  }
+  byId("fill").disabled = true;
+  try {
+    const tab = await chrome.tabs.get(target.id);
+    if (tab.url !== target.url || !tab.active) throw Error("The active employer page changed. Reopen the helper.");
+    const details = {};
+    for (const key of ["firstName","lastName","fullName","email","phone"]) details[key] = byId(key).value.trim();
+    let pdf = null;
+    const file = byId("resume").files[0];
+    if (file) {
+      if (!/\.pdf$/i.test(file.name) || file.size < 5 || file.size > 5*1024*1024) throw Error("Select a PDF of 5 MB or less.");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (String.fromCharCode(...bytes.slice(0,5)) !== "%PDF-") throw Error("The selected file is not a PDF.");
+      pdf = {name:"tailored_resume.pdf",bytes:Array.from(bytes)};
+    }
+    const results = await chrome.scripting.executeScript({target:{tabId:target.id},func:fillPage,args:[target.url,details,pdf]});
+    byId("result").textContent = results[0]?.result || "No result. Review the employer page.";
+  } catch (error) { byId("result").textContent = error.message || "Unable to fill this page."; }
+  finally { byId("fill").disabled = false; }
+});
+function fillPage(expectedUrl, details, pdf) {
+  if (location.href !== expectedUrl) return "Destination changed; nothing filled.";
+  const normalize = value => (value || "").trim().toLowerCase().replace(/\s+/g," ").replace(/[ *:]+$/g,"");
+  const aliases = {firstName:["first name","given name"],lastName:["last name","family name","surname"],fullName:["full name"],email:["email","email address"],phone:["phone","phone number","mobile phone","mobile number"],resume:["resume","résumé","resume/cv","resume / cv","resume (pdf)","cv"]};
+  const label = input => [...new Set([...Array.from(input.labels || []).map(x => normalize(x.textContent)),normalize(input.getAttribute("aria-label"))].filter(Boolean))];
+  const fieldKey = input => {
+    const labels = label(input);
+    if (labels.length !== 1) return null;
+    return Object.keys(aliases).find(key => aliases[key].includes(labels[0])) || null;
+  };
+  const usable = input => !input.disabled && !input.readOnly && !input.value && input.getClientRects().length > 0 && getComputedStyle(input).visibility === "visible";
+  const forms = Array.from(document.forms).filter(form => {
+    const keys = new Set(Array.from(form.querySelectorAll("input")).filter(usable).map(fieldKey));
+    return keys.has("email") && (keys.has("fullName") || (keys.has("firstName") && keys.has("lastName")));
+  });
+  if (forms.length !== 1) return "No unique supported application form found. Nothing changed.";
+  const inputs = Array.from(forms[0].querySelectorAll("input"));
+  const filled = [];
+  for (const [key,value] of Object.entries(details)) {
+    if (!value || !Object.hasOwn(aliases,key) || key === "resume") continue;
+    const matches = inputs.filter(input => usable(input) && fieldKey(input) === key && (key==="email" ? ["email","text"].includes(input.type) : key==="phone" ? ["tel","text"].includes(input.type) : input.type==="text"));
+    if (matches.length !== 1) continue;
+    const input = matches[0];
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,value);
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+    if (input.value === value) filled.push(key);
+  }
+  let attached = false;
+  if (pdf && location.href === expectedUrl) {
+    const candidates = inputs.filter(input => input.type==="file" && !input.disabled && input.isConnected && !input.files?.length && fieldKey(input)==="resume");
+    if (candidates.length === 1) {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(pdf.bytes)],pdf.name,{type:"application/pdf"}));
+      candidates[0].files = transfer.files;
+      candidates[0].dispatchEvent(new Event("change",{bubbles:true}));
+      attached = candidates[0].files?.length === 1;
+    }
+  }
+  return "Filled: " + (filled.join(", ") || "none") + (pdf ? "\nRésumé: " + (attached ? "attached; verify employer upload" : "not attached; upload manually") : "") + "\nReview all fields and submit yourself. No submission attempted.";
+}
+initialize().catch(() => { byId("destination").textContent = "Unable to inspect active tab."; });

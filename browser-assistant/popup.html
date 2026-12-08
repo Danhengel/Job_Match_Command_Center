@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CareerNavIQ</title><style>
+body{font:14px system-ui;width:330px;padding:16px;color:#152438}h1{font-size:20px}label{display:block;margin:8px 0}input:not([type=checkbox]){box-sizing:border-box;width:100%;padding:7px}button{width:100%;padding:10px;margin-top:12px;background:#17395d;color:white;border:0;border-radius:5px}button:disabled{opacity:.5}#destination{overflow-wrap:anywhere}small{display:block;line-height:1.4}#result{white-space:pre-wrap}
+</style></head><body>
+<h1>Application assistant</h1><p id="destination">Checking active page…</p>
+<form id="form">
+<label>First name<input id="firstName" maxlength="100" autocomplete="off"></label>
+<label>Last name<input id="lastName" maxlength="100" autocomplete="off"></label>
+<label>Full name (if requested)<input id="fullName" maxlength="200" autocomplete="off"></label>
+<label>Email<input id="email" type="email" maxlength="254" autocomplete="off"></label>
+<label>Phone<input id="phone" type="tel" maxlength="50" autocomplete="off"></label>
+<label>Tailored résumé (optional PDF, maximum 5 MB)<input id="resume" type="file" accept=".pdf,application/pdf"></label>
+<small>Only empty, unambiguous fields on the displayed employer page are filled. Attaching a résumé may immediately upload it to that employer. No answers are guessed and the form is never submitted.</small>
+<label><input type="checkbox" id="consent"> I checked this employer and job and authorize filling these details, including attaching the selected PDF if supported.</label>
+<button id="fill" disabled>Fill selected fields</button>
+</form><p id="result" role="status"></p><script src="popup.js"></script></body></html>

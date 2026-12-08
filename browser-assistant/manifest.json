@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "CareerNavIQ Application Assistant",
+  "version": "0.1.0",
+  "description": "Fill selected contact fields on supported hosted job application forms. Never submits applications.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
