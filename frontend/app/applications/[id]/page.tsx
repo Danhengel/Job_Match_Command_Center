@@ -6,6 +6,23 @@ import { useParams } from "next/navigation";
 import { ExecutivePanel, MetricStrip, Notice, PageHeader, SectionHeader } from "@/components/ui";
 import { api, downloadApi } from "@/lib/api";
 
+type SavedScreeningAnswer = {key:string;label:string;options:string[];answer:string|null};
+type EmployerQuestion = {label:string;required:boolean;field_types:string[];options:string[]};
+
+function comparableLabel(label:string) {
+  return label.trim().toLowerCase().replace(/[?!.]+$/, "").replace(/\s+/g, " ");
+}
+
+function suggestedAnswer(question:EmployerQuestion, saved:SavedScreeningAnswer[]) {
+  // Deliberately use exact question matches only; never infer eligibility,
+  // protected demographic information, or answers to ambiguous questions.
+  const record = saved.find(a => comparableLabel(a.label) === comparableLabel(question.label));
+  if (!record?.answer || !record.options.includes(record.answer)) return null;
+  if (question.options?.length) return question.options.includes(record.answer) ? record.answer : null;
+  if (question.field_types?.length === 1 && ["input_text","textarea","text"].includes(question.field_types[0])) return record.answer;
+  return null;
+}
+
 export default function ApplicationDetail() {
   const { id } = useParams<{id:string}>();
   const [d, setD] = useState<any>(null);
@@ -21,6 +38,17 @@ export default function ApplicationDetail() {
   const [confirmedSalary, setConfirmedSalary] = useState("");
   const [reviewed, setReviewed] = useState(false);
   const [screening, setScreening] = useState<any>(null);
+  const [savedAnswers, setSavedAnswers] = useState<SavedScreeningAnswer[]>([]);
+  const [answerEdits, setAnswerEdits] = useState<Record<string,string>>({});
+  const [answersLoaded, setAnswersLoaded] = useState(false);
+  const [copyNotice, setCopyNotice] = useState("");
+
+  async function loadAnswers() {
+    const rows:SavedScreeningAnswer[] = await api("/api/screening/answers");
+    setSavedAnswers(rows);
+    setAnswerEdits(Object.fromEntries(rows.map(row => [row.key,row.answer || ""])));
+    setAnswersLoaded(true);
+  }
   const [receiptReference, setReceiptReference] = useState("");
   const [submitted, setSubmitted] = useState(false);
 
@@ -159,11 +187,38 @@ export default function ApplicationDetail() {
         <p><strong>Minimum base salary:</strong> {review.salary_floor ? `${Number(review.salary_floor).toLocaleString()}` : "Not configured"} · <strong>Listed salary:</strong> {review.salary || "Not listed"}</p>
         <div className="row wrap">
           {d.tailoring_id ? <button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(() => downloadApi(`/api/tailoring/${d.tailoring_id}/download.pdf`, `tailored_resume_${d.tailoring_id}.pdf`))}>Download tailored résumé PDF</button> : <span>No tailored résumé attached.</span>}
-          <button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(async () => { setScreening(await api(`/api/screening/questions/${id}`)); })}>Check employer screening questions</button>
+          <button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(async () => { setScreening(await api(`/api/screening/questions/${id}`)); await loadAnswers(); })}>Check employer screening questions</button>
         </div>
+        <div>
+          <h3>Reusable screening answers</h3>
+          <p>Save only answers that are accurate for future applications. Exact matches can be copied into supported employer forms; nothing is sent to an employer.</p>
+          {!answersLoaded ? <button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(loadAnswers)}>Set up reusable answers</button> : savedAnswers.map(row => <div className="prep-item" key={row.key}>
+            <label htmlFor={`screening-answer-${row.key}`}>{row.label}</label>
+            <select id={`screening-answer-${row.key}`} disabled={reviewBusy} value={answerEdits[row.key] || ""} onChange={e => setAnswerEdits(old => ({...old,[row.key]:e.target.value}))}>
+              <option value="">Not selected</option>
+              {row.options.map(option => <option key={option} value={option}>{option}</option>)}
+            </select>
+            <div className="row wrap">
+              <button className="secondary" disabled={reviewBusy || !answerEdits[row.key] || answerEdits[row.key] === row.answer} onClick={() => void reviewAction(async () => {
+                await api(`/api/screening/answers/${row.key}`, {method:"PUT",body:JSON.stringify({answer:answerEdits[row.key],approved:true})});
+                await loadAnswers();
+              })}>Save approved answer</button>
+              {row.answer ? <button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(async () => {
+                await api(`/api/screening/answers/${row.key}`, {method:"DELETE"}); await loadAnswers();
+              })}>Remove saved answer</button> : null}
+            </div>
+            <p>{row.answer ? `Saved: ${row.answer}` : "No approved answer saved."}</p>
+          </div>)}
+        </div>
+        {copyNotice ? <p role="status">{copyNotice}</p> : null}
         {screening ? <div>
           <h3>Screening questions · {screening.provider}</h3>
-          {screening.state === "preview" ? (screening.questions.length ? screening.questions.map((q:any,i:number) => <div key={i} className="prep-item"><strong>{q.label || "Unlabeled question"}{q.required ? " (required)" : ""}</strong>{q.options?.length ? <p>{q.options.join(" · ")}</p> : null}</div>) : <p>No questions returned; check the live employer form.</p>) : <p>Question preview unavailable for this posting. Review the live employer form.</p>}
+          {screening.state === "preview" ? (screening.questions.length ? screening.questions.map((q:EmployerQuestion,i:number) => {
+            const suggestion = suggestedAnswer(q,savedAnswers);
+            return <div key={i} className="prep-item"><strong>{q.label || "Unlabeled question"}{q.required ? " (required)" : ""}</strong>{q.options?.length ? <p>{q.options.join(" · ")}</p> : null}
+              {suggestion ? <div className="row wrap"><span>Approved answer: {suggestion}</span><button className="secondary" disabled={reviewBusy} onClick={() => void reviewAction(async () => { await copy(suggestion); setCopyNotice("Approved answer copied."); })}>Copy answer</button></div> : <p>{q.required ? "Required — answer on employer form." : "No exact approved answer."}</p>}
+            </div>;
+          }) : <p>No questions returned; check the live employer form.</p>) : <p>Question preview unavailable for this posting. Review the live employer form.</p>}
         </div> : null}
         {review.state === "user_confirmed" ? <p><strong>Recorded confirmation:</strong> {review.confirmation_reference}. Applicant-reported; not independently verified.</p> : d.status === "wishlist" ? <>
           {review.state !== "ready" ? <div>
