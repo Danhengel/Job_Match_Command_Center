@@ -76,3 +76,33 @@ def create_ai_draft(resume_text, job_title, company, description):
         raise
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise DraftError("AI drafting unavailable; check server configuration") from exc
+
+
+FULL_DRAFT_PREFIXES = ("AI review | ", "Local review | ")
+
+def local_resume_draft(resume_text, job_title, description):
+    """Rank clearly separated bullet lines while retaining every source line.
+
+    A last bullet may have wrapped continuation lines, so keep that bullet
+    in place. All other non-bullet lines and section order remain unchanged.
+    """
+    source = source_lines(resume_text)
+    if not source:
+        raise DraftError("Source resume is empty")
+    terms = set(re.findall(r"[a-z0-9]{3,}", (job_title + " " + description).lower()))
+    terms -= {"the", "and", "for", "with", "this", "that", "from", "you", "our"}
+    order = list(range(len(source)))
+    def bullet(line):
+        return bool(re.match(r"^\s*[•●▪◦–—-]\s+", line))
+    def relevance(i):
+        return len(terms & set(re.findall(r"[a-z0-9]{3,}", source[i].lower())))
+    cursor = 0
+    while cursor < len(source):
+        end = cursor + 1
+        if bullet(source[cursor]):
+            while end < len(source) and bullet(source[end]):
+                end += 1
+            # Keep last bullet fixed, since following lines could continue it.
+            order[cursor:end-1] = sorted(order[cursor:end-1], key=relevance, reverse=True)
+        cursor = end
+    return validate_selection(source, {"line_order": order})

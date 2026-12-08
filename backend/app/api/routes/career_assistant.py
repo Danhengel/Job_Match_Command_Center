@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph
-from app.services.ai_resume import configured, create_ai_draft, DraftError, source_lines
+from app.services.ai_resume import configured, create_ai_draft, DraftError, source_lines, local_resume_draft, FULL_DRAFT_PREFIXES
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.core.security import get_current_user
@@ -43,7 +43,7 @@ def queue(profile_id: int, score_floor: int = Query(70, ge=0, le=100),
     primary = resumes[0] if len(resumes) == 1 else None
     full_drafts = {d.id for d in db.query(TailoredResume).filter(
         TailoredResume.user_id == user.id, TailoredResume.profile_id == profile.id,
-        TailoredResume.version_name.startswith("AI review | "),
+        TailoredResume.version_name.startswith("AI review | ") | TailoredResume.version_name.startswith("Local review | "),
         TailoredResume.ats_score == 0).all() if primary and d.resume_id == primary.id and Counter(source_lines(d.tailored_text)) == Counter(source_lines(primary.extracted_text))}
     rows = db.query(Job, JobMatch).join(JobMatch, JobMatch.job_id == Job.id).filter(
         JobMatch.profile_id == profile.id, JobMatch.score >= score_floor
@@ -94,9 +94,13 @@ def prepare(profile_id: int, job_id: int, user: User = Depends(get_current_user)
         raise HTTPException(409, "Set one approved primary resume with extracted text first")
     resume = resumes[0]
     result = tailor_resume(resume.extracted_text, job.title, job.company, job.description, [])
+    result["tailored_text"] = local_resume_draft(resume.extracted_text, job.title, job.description or "")
+    result["ats_score"] = 0
+    result["professional_summary"] = ""
+    result["recommendations"].append("Local review draft: all source lines preserved; inspect PDF line breaks, bullet order and formatting before use.")
     draft = TailoredResume(user_id=user.id, profile_id=profile.id, resume_id=resume.id,
-        job_id=job.id, version_name=f"{job.company} - {job.title}"[:255], **result)
-    draft.cover_letter = generate_cover_letter(profile.name, job.title, job.company,
+        job_id=job.id, version_name=f"Local review | {job.company} - {job.title}"[:255], **result)
+    draft.cover_letter = generate_cover_letter(user.full_name, job.title, job.company,
         job.location, draft.selected_evidence, draft.matched_keywords)
     try:
         db.add(draft)
@@ -198,7 +202,7 @@ def ai_draft(profile_id: int, job_id: int, user: User = Depends(get_current_user
 def full_draft_pdf(tailoring_id:int, user:User=Depends(get_current_user), db:Session=Depends(get_db)):
     draft=db.query(TailoredResume).filter(TailoredResume.id==tailoring_id,
         TailoredResume.user_id==user.id).first()
-    if not draft or not draft.version_name.startswith("AI review | "):
+    if not draft or not draft.version_name.startswith(FULL_DRAFT_PREFIXES):
         raise HTTPException(404,"Full resume review draft not found")
     styles=getSampleStyleSheet()
     style=styles["BodyText"]
