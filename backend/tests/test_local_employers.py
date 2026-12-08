@@ -1,0 +1,22 @@
+from app.services import local_employers as local
+
+def test_radius():
+    assert local.distance_miles(*local.CENTER)==0
+    assert local.distance_miles(27.77,-82.64)<25
+    assert local.distance_miles(28.10,-81.95)>25
+
+def test_fdic_deduplicates_branches(monkeypatch):
+    import json
+    rows=[{"data":{"NAME":"Example Bank","CERT":123,"LATITUDE":27.95,"LONGITUDE":-82.46}},{"data":{"NAME":"Example Bank","CERT":123,"LATITUDE":27.99,"LONGITUDE":-82.46}},{"data":{"NAME":"Outside Bank","CERT":124,"LATITUDE":29,"LONGITUDE":-82.46}}]
+    monkeypatch.setattr(local,"_download",lambda *a,**k:json.dumps({"data":rows}).encode())
+    result=local.fdic_banks()
+    assert len(result)==1
+    assert result[0]["local_offices"]==2
+
+def test_dbpr_only_active_businesses(monkeypatch):
+    monkeypatch.setattr(local,"zip_points",lambda:{"33602":local.CENTER,"33801":(28.10,-81.95)})
+    def record(code,name,zip_code,status="A"):
+        return ",".join([code,name,"","CQ","","","","Tampa","FL",zip_code,"Hillsborough","123","C",status])
+    data="\n".join([record("2502","Example LLC","33602"),record("2502","Inactive LLC","33602","I"),record("2501","Individual","33602"),record("2502","Outside LLC","33801")])
+    monkeypatch.setattr(local,"_download",lambda *a,**k:data.encode())
+    assert [x["name"] for x in local.real_estate_firms()]==["Example LLC"]

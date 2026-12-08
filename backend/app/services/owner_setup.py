@@ -57,3 +57,23 @@ def initialize_owner():
             log.info("Career owner setup verified: profile present, %s saved searches; scheduler enabled=%s", count, settings.scheduler_enabled)
     except Exception as exc:
         log.error("Career owner setup failed: %s", type(exc).__name__)
+
+
+def update_local_radius():
+    """Explicit private owner setting, preserving the national remote search."""
+    if settings.environment != "staging" or settings.registration_enabled or os.getenv("CAREER_TAMPA_RADIUS_MILES") != "25":
+        return
+    try:
+        with SessionLocal() as db:
+            db.execute(text("SELECT pg_advisory_xact_lock(86792413)"))
+            users=db.query(User).filter(User.is_active.is_(True)).all()
+            if len(users)!=1 or str(users[0].id)!=os.getenv("CAREER_AUTO_PREPARE_OWNER_ID"):
+                return
+            profiles=db.query(CareerProfile).filter(CareerProfile.user_id==users[0].id).all()
+            for profile in profiles:
+                if profile.home_location.strip().lower() in {"tampa, fl","tampa, florida"}:
+                    profile.radius_miles=25
+            db.commit()
+            log.info("Local Tampa search radius set to 25 miles; remote criteria unchanged")
+    except Exception as exc:
+        log.warning("Local radius update failed: %s",type(exc).__name__)

@@ -258,6 +258,13 @@ def run_automation_cycle(now_utc: datetime | None = None) -> dict:
             except Exception as exc:
                 db.rollback()
                 results.append({"user_id": user.id, "error": str(exc)})
+        if settings.environment=="staging" and not settings.registration_enabled and os.getenv("CAREER_TAMPA_RADIUS_MILES")=="25":
+            try:
+                from app.services.local_employers import discover_local_employers
+                directory=discover_local_employers()
+                log.info("Tampa employer directory: %s records; sources=%s",len(directory["entities"]),directory["sources"])
+            except Exception as exc:
+                log.warning("Local employer discovery failed: %s",type(exc).__name__)
         prepare_owner_review_queue(db)
         try:
             freshness = verify_stale_jobs(db)

@@ -43,8 +43,9 @@ app.include_router(automation.router)
 
 @app.on_event("startup")
 def startup_event():
-    from app.services.owner_setup import initialize_owner
+    from app.services.owner_setup import initialize_owner, update_local_radius
     initialize_owner()
+    update_local_radius()
     if settings.scheduler_enabled:
         start_scheduler()
 

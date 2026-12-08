@@ -35,6 +35,14 @@ def owned_profile(db, user, profile_id, lock=False):
         raise HTTPException(404, "Profile not found")
     return profile
 
+@router.get("/local-employers/{profile_id}")
+def local_employers(profile_id:int,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
+    profile=owned_profile(db,user,profile_id)
+    if profile.radius_miles!=25 or profile.home_location.strip().lower() not in {"tampa, fl","tampa, florida"}:
+        raise HTTPException(409,"This discovery connector is configured for Tampa, 25 miles")
+    from app.services.local_employers import discover_local_employers
+    return discover_local_employers()
+
 @router.get("/queue/{profile_id}")
 def queue(profile_id: int, score_floor: int = Query(70, ge=0, le=100),
           user: User = Depends(get_current_user), db: Session = Depends(get_db)):

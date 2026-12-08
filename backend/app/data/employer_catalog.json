@@ -325,6 +325,30 @@
     {
       "name": "Capital One",
       "board": "capitalone.wd12.myworkdayjobs.com/Capital_One"
+    },
+    {
+      "name": "Colliers",
+      "board": "colliers.wd3.myworkdayjobs.com/colliers-external-career-site"
+    },
+    {
+      "name": "Invitation Homes",
+      "board": "invitationhomes.wd503.myworkdayjobs.com/INVH"
+    },
+    {
+      "name": "Mainsail Lodging & Development",
+      "board": "mainsailhotels.wd5.myworkdayjobs.com/Mainsail_Property_Management"
+    },
+    {
+      "name": "Western Alliance Bank",
+      "board": "westernalliancebank.wd5.myworkdayjobs.com/WAB"
+    },
+    {
+      "name": "Cushman & Wakefield",
+      "board": "cw.wd1.myworkdayjobs.com/External"
+    },
+    {
+      "name": "Fidelity Investments",
+      "board": "fmr.wd1.myworkdayjobs.com/FidelityCareers"
     }
   ]
 }

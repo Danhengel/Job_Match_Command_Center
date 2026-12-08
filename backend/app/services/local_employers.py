@@ -1,0 +1,136 @@
+"""Public entity discovery, separate from job posting discovery.
+Fixed official endpoints only; no redirects, credentials, or address publication.
+FDIC branches use their coordinates; real-estate firms use Census ZIP-area
+representative points (approximate, not address geocoding)."""
+import csv
+import io
+import json
+import math
+import zipfile
+import requests
+from datetime import datetime, timezone
+from app.services.cache_service import get_json, set_json
+from app.services.job_sources import employer_catalog
+
+CENTER = (27.9475, -82.4584)  # downtown Tampa reference point
+RADIUS = 25
+CACHE_KEY = "local-employers:tampa:25:v1"
+FDIC = "https://api.fdic.gov/banks/locations"
+DBPR = "https://www2.myfloridalicense.com/sto/file_download/extracts/RealEstateCorpLicense.csv"
+ZCTA = "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2025_Gazetteer/2025_Gaz_zcta_national.zip"
+
+def distance_miles(lat, lon):
+    a,b = map(math.radians,CENTER)
+    c,d = map(math.radians,(float(lat),float(lon)))
+    h = math.sin((c-a)/2)**2+math.cos(a)*math.cos(c)*math.sin((d-b)/2)**2
+    return 3958.76*2*math.asin(math.sqrt(min(1,max(0,h))))
+
+def _download(url, params=None, cap=32_000_000):
+    if url not in {FDIC,DBPR,ZCTA}:
+        raise ValueError("Unknown registry URL")
+    with requests.Session() as session:
+        session.trust_env=False
+        with session.get(url,params=params,timeout=(10,60),allow_redirects=False,stream=True) as r:
+            if 300<=r.status_code<400:
+                raise ValueError("Registry redirect refused")
+            r.raise_for_status()
+            data=bytearray()
+            for chunk in r.iter_content(65536):
+                data.extend(chunk)
+                if len(data)>cap:
+                    raise ValueError("Registry payload too large")
+            return bytes(data)
+
+def fdic_banks():
+    banks={}
+    offset=0
+    while True:
+        data=json.loads(_download(FDIC,{"filters":"STALP:FL AND LATITUDE:[27.58 TO 28.32] AND LONGITUDE:[-82.88 TO -82.03]",
+            "fields":"NAME,CERT,CITY,STALP,ZIP,LATITUDE,LONGITUDE","limit":1000,"offset":offset,"format":"json"}))
+        records=data.get("data")
+        if not isinstance(records,list):
+            raise ValueError("Unexpected FDIC format")
+        for item in records:
+            row=item.get("data",{})
+            try:
+                lat,lon=float(row["LATITUDE"]),float(row["LONGITUDE"])
+                dist=distance_miles(lat,lon)
+            except (ValueError,TypeError,KeyError):
+                continue
+            if not math.isfinite(dist) or dist>RADIUS or not row.get("NAME") or not row.get("CERT"):
+                continue
+            key=str(row["CERT"])
+            entry=banks.setdefault(key,{"name":row["NAME"],"category":"Bank","source":"FDIC","location_precision":"branch coordinates","distance_miles":round(dist,2),"local_offices":0})
+            entry["local_offices"]+=1
+            entry["distance_miles"]=min(entry["distance_miles"],round(dist,2))
+        offset+=len(records)
+        total=data.get("meta",{}).get("total")
+        if not records or len(records)<1000 or (isinstance(total,int) and offset>=total):
+            break
+        if offset>=20000:
+            raise ValueError("Unexpected registry pagination")
+    return list(banks.values())
+
+def zip_points():
+    result={}
+    with zipfile.ZipFile(io.BytesIO(_download(ZCTA,cap=3_000_000))) as archive:
+        files=[i for i in archive.infolist() if i.filename.lower().endswith(".txt")]
+        if len(files)!=1 or files[0].file_size>15_000_000:
+            raise ValueError("Unexpected Census file")
+        with archive.open(files[0]) as raw:
+            for row in csv.DictReader(io.TextIOWrapper(raw,encoding="utf-8-sig"),delimiter="\t"):
+                row={k.strip():v.strip() for k,v in row.items() if k and isinstance(v,str)}
+                if row.get("GEOID","").startswith(("33","34")):
+                    result[row["GEOID"]]=(float(row["INTPTLAT"]),float(row["INTPTLONG"]))
+    if not result:
+        raise ValueError("No Florida ZIP-area reference points")
+    return result
+
+def real_estate_firms():
+    points=zip_points()
+    firms={}
+    data=_download(DBPR,cap=64_000_000).decode("utf-8-sig",errors="replace")
+    valid=0
+    for row in csv.reader(io.StringIO(data)):
+        if len(row)<14 or row[0].strip() not in {"2502","2503","2504","2510"}:
+            continue
+        valid+=1
+        if row[8].strip().upper()!="FL" or row[12].strip().upper() not in {"C","CURRENT"} or row[13].strip().upper() not in {"A","ACTIVE"}:
+            continue
+        name=(row[1] or "").strip()
+        point=points.get(row[9].strip()[:5])
+        if not name or not point:
+            continue
+        dist=distance_miles(*point)
+        if dist>RADIUS:
+            continue
+        key=" ".join(name.casefold().split())
+        entry=firms.setdefault(key,{"name":name,"category":"Real estate business","source":"Florida DBPR","location_precision":"ZIP-area representative point; address unverified","distance_miles":round(dist,2),"local_offices":0})
+        entry["local_offices"]+=1
+        entry["distance_miles"]=min(entry["distance_miles"],round(dist,2))
+    if not valid:
+        raise ValueError("Unrecognized DBPR entity file")
+    return list(firms.values())
+
+def discover_local_employers():
+    previous=get_json(CACHE_KEY)
+    if previous:
+        return previous
+    rows=[]
+    statuses=[]
+    for source,loader in (("FDIC",fdic_banks),("Florida DBPR",real_estate_firms)):
+        try:
+            found=loader()
+            rows.extend(found)
+            statuses.append({"source":source,"status":"success","entities":len(found)})
+        except Exception as exc:
+            statuses.append({"source":source,"status":"failed","error_type":type(exc).__name__})
+    boards={ " ".join(x["name"].casefold().split()) for group in employer_catalog().values() for x in group if isinstance(x,dict) and x.get("name") }
+    for row in rows:
+        row["catalog_name_match"]=" ".join(row["name"].casefold().split()) in boards
+    result={"center":{"latitude":CENTER[0],"longitude":CENTER[1]},"radius_miles":RADIUS,
+        "as_of":datetime.now(timezone.utc).isoformat(),"sources":statuses,
+        "entities":sorted(rows,key=lambda x:(x["category"],x["name"].casefold())),
+        "note":"Discovery only; license mailing addresses and ZIP-area locations are approximate. A local company is not evidence of a local job or an active hiring connector."}
+    set_json(CACHE_KEY,result,86400 if all(x["status"]=="success" for x in statuses) else 21600)
+    return result
