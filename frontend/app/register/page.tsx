@@ -10,6 +10,7 @@ export default function RegisterPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [setupCode, setSetupCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
@@ -22,7 +23,7 @@ export default function RegisterPage() {
     try {
       const result = await api("/api/auth/register", {
         method: "POST",
-        body: JSON.stringify({ full_name: fullName.trim(), email: email.trim(), password }),
+        body: JSON.stringify({ full_name: fullName.trim(), email: email.trim(), password, setup_code: setupCode }),
       });
       startAuthenticatedSession(result.access_token);
       router.push("/dashboard");
@@ -52,7 +53,9 @@ export default function RegisterPage() {
               <input id="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required />
               <label htmlFor="password">Password</label>
               <input id="password" type="password" minLength={8} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
-              <small className="auth-field-note">Use at least 8 characters.</small>
+              <small className="auth-field-note">Use at least 12 characters for private setup.</small>
+              <label htmlFor="setup-code">Private setup code (if required)</label>
+              <input id="setup-code" type="password" autoComplete="off" value={setupCode} onChange={(event) => setSetupCode(event.target.value)} maxLength={256} />
               {error ? <p className="auth-error" role="alert">{error}</p> : null}
               <button className="auth-submit" type="submit" disabled={busy}>{busy ? "Creating workspace…" : "Create CareerNavIQ account"}</button>
             </form>

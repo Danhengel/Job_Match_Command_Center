@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:3000"
     access_token_minutes: int = 1440
     registration_enabled: bool = True
+    career_setup_code: str = ""
     scheduler_enabled: bool = True
     redis_url: str = "redis://redis:6379/0"
     rapidapi_key: str = ""

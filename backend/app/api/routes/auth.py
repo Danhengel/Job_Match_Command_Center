@@ -3,6 +3,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 from app.core.config import settings
 from app.db.session import get_db
@@ -44,7 +45,17 @@ def _recovery_expiry() -> datetime:
 @router.post("/register", response_model=TokenResponse, status_code=201)
 def register(body: RegisterRequest, db: Session = Depends(get_db)):
     if not settings.registration_enabled:
-        raise HTTPException(403, "Registration is disabled in this environment")
+        expected = settings.career_setup_code
+        if settings.environment != "staging" or len(expected) < 32 or not secrets.compare_digest(body.setup_code.encode(), expected.encode()):
+            raise HTTPException(403, "Private setup is not available or the setup code is incorrect")
+        # A transaction-scoped lock prevents concurrent first-owner registration.
+        if db.get_bind().dialect.name != "postgresql":
+            raise HTTPException(503, "Private setup requires PostgreSQL")
+        db.execute(text("SELECT pg_advisory_xact_lock(86792413)"))
+        if db.query(User).first():
+            raise HTTPException(403, "Private owner account has already been created")
+        if len(body.password) < 12:
+            raise HTTPException(422, "Use a password of at least 12 characters")
     email = body.email.lower().strip()
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="Email is already registered")
