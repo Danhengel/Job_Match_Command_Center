@@ -227,8 +227,7 @@ def prepare_owner_review_queue(db):
     for profile_id in profile_ids:
         try:
             result = prepare_batch(profile_id, score_floor=70, user=owner, db=db)
-            if result["prepared_count"] or result["skipped"]:
-                log.info("Review queue: profile=%s prepared=%s skipped=%s submitted=0", profile_id, result["prepared_count"], len(result["skipped"]))
+            log.info("Review queue: profile=%s prepared=%s skipped=%s submitted=0 audit=%s", profile_id, result["prepared_count"], len(result["skipped"]), result["audit"])
         except Exception as exc:
             db.rollback()
             log.warning("Review queue preparation skipped: %s", type(exc).__name__)
