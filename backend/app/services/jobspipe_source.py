@@ -224,11 +224,16 @@ def jobs(
             "posted_at_max_age_days": 30,
             "limit": result_limit,
             "include_total_results": True,
+            "status": "active",
         }
         if normalized_sources:
             payload["source_or"] = normalized_sources
         if only_remote is True:
             payload["remote"] = True
+        elif "tampa" in (location or "").lower():
+            from app.services.search_scope import TAMPA_MARKET
+            payload["job_location_or"] = list(TAMPA_MARKET)
+            payload["remote"] = False
 
         data = post_json(payload)
         items = data.get("data", []) if isinstance(data, dict) else []
@@ -246,7 +251,13 @@ def jobs(
             if not title or not url:
                 continue
 
-            collector_source = str(item.get("source") or "jobspipe").strip().lower()
+            providers = [str(s.get("provider") or "").strip().lower()
+                         for s in (item.get("sources") or []) if isinstance(s,dict)]
+            primary_source = str(item.get("source") or "").strip().lower()
+            collector_source = next((s for s in normalized_sources if s in providers or s == primary_source),
+                                    primary_source or next(iter(providers), "jobspipe"))
+            if normalized_sources and collector_source not in normalized_sources:
+                continue
             display_source = source_label(collector_source)
             technologies = item.get("technology_slugs") or []
             if not isinstance(technologies, list):
@@ -268,6 +279,8 @@ def jobs(
             )
 
             job_location, location_remote = normalize_location(item.get("location"))
+            if isinstance(item.get("location"), str):
+                job_location = ", ".join(dict.fromkeys(p for p in [job_location, str(item.get("state_code") or ""), str(item.get("country_code") or "")] if p))
             salary = item.get("salary") or {}
             if isinstance(salary, dict):
                 minimum = salary.get("min")
@@ -311,7 +324,7 @@ def jobs(
     cache_sources = ",".join(normalized_sources) or "all"
     cache_titles = "|".join(value.lower() for value in titles)
     return cached(
-        f"jobs:jobspipe:v2:{cache_sources}:{result_limit}:{cache_titles}:{cache_location}",
+        f"jobs:jobspipe:v3:{cache_sources}:{result_limit}:{cache_titles}:{cache_location}",
         load,
         3600,
     )
