@@ -43,6 +43,8 @@ def _recovery_expiry() -> datetime:
 
 @router.post("/register", response_model=TokenResponse, status_code=201)
 def register(body: RegisterRequest, db: Session = Depends(get_db)):
+    if not settings.registration_enabled:
+        raise HTTPException(403, "Registration is disabled in this environment")
     email = body.email.lower().strip()
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="Email is already registered")
