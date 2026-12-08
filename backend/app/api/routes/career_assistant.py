@@ -132,7 +132,7 @@ def batch_candidate(job, match, profile, score_floor=70):
     return salary_status(job.salary, profile.salary_min) != "below_floor"
 
 @router.post("/prepare-batch/{profile_id}")
-def prepare_batch(profile_id: int, score_floor: int = Query(70, ge=70, le=100),
+def prepare_batch(profile_id: int, score_floor: int = Query(70, ge=55, le=100),
                   user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     profile = owned_profile(db, user, profile_id)
     resumes = db.query(Resume).filter(Resume.profile_id == profile.id, Resume.is_primary.is_(True)).all()
@@ -176,7 +176,7 @@ def prepare_batch(profile_id: int, score_floor: int = Query(70, ge=70, le=100),
             db.rollback()
             skipped.append({"job_id": job_id, "reason": "Draft preparation failed"})
     return {"prepared_count": len(prepared), "prepared": prepared, "skipped": skipped,
-            "submitted_count": 0, "audit": dict(audit), "note": "Review drafts only. Verify salary, location eligibility and live opening before submitting."}
+            "submitted_count": 0, "score_floor": score_floor, "audit": dict(audit), "note": "Review drafts only. Verify salary, location eligibility and live opening before submitting."}
 
 @router.post("/daily-searches/{profile_id}")
 def configure_daily_searches(profile_id: int, user: User = Depends(get_current_user),

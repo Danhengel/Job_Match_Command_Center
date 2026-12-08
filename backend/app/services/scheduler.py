@@ -223,11 +223,15 @@ def prepare_owner_review_queue(db):
         return
     from app.api.routes.career_assistant import prepare_batch
     owner = users[0]
+    try:
+        score_floor = max(55, min(100, int(os.getenv("CAREER_REVIEW_SCORE_FLOOR", "70"))))
+    except ValueError:
+        score_floor = 70
     profile_ids = [p.id for p in db.query(CareerProfile).filter(CareerProfile.user_id == owner.id).all()]
     for profile_id in profile_ids:
         try:
-            result = prepare_batch(profile_id, score_floor=70, user=owner, db=db)
-            log.info("Review queue: profile=%s prepared=%s skipped=%s submitted=0 audit=%s", profile_id, result["prepared_count"], len(result["skipped"]), result["audit"])
+            result = prepare_batch(profile_id, score_floor=score_floor, user=owner, db=db)
+            log.info("Review queue: profile=%s score_floor=%s prepared=%s skipped=%s submitted=0 audit=%s", profile_id, score_floor, result["prepared_count"], len(result["skipped"]), result["audit"])
         except Exception as exc:
             db.rollback()
             log.warning("Review queue preparation skipped: %s", type(exc).__name__)
