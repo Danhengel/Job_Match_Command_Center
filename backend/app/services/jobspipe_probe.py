@@ -28,7 +28,7 @@ def run_probe(db):
         rows=[]
         statuses=[]
         errors=[]
-        for source in ("linkedin","indeed"):
+        for source in ("indeed",):
             try:
                 found=jobspipe_source.jobs(search.titles,search.location,[source],5,False)
                 accepted=[row for row in found if in_saved_scope(row,search.name,search.location)]
@@ -45,7 +45,7 @@ def run_probe(db):
             # Do not mark today's normal full search as completed by this smoke test.
             previous=search.last_run_at
             try:
-                run_saved_search(db,search,notify=False,collection_override={"rows":unique,"raw_count":len(rows),"errors":errors,"searched_sources":["LinkedIn","Indeed"],"source_status":statuses,"coverage_notes":["Limited connection test"]})
+                run_saved_search(db,search,notify=False,collection_override={"rows":unique,"raw_count":len(rows),"errors":errors,"searched_sources":["Indeed"],"source_status":statuses,"coverage_notes":["Limited connection test"]})
                 search.last_run_at=previous
                 db.commit()
             except Exception as exc:

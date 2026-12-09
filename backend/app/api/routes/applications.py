@@ -1,6 +1,7 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.application import Application, InterviewPrep
@@ -40,6 +41,8 @@ def list_applications(user: User = Depends(get_current_user), db: Session = Depe
     rows = db.query(Application, Job).join(Job, Job.id == Application.job_id).filter(Application.user_id == user.id).order_by(Application.updated_at.desc()).all()
     output=[]
     for app, job in rows:
+        if app.status=="wishlist" and linkedin_opportunity(job.source,job.url):
+            continue
         match=db.query(JobMatch).filter(JobMatch.profile_id==app.profile_id, JobMatch.job_id==job.id).first()
         output.append(_serialize(app, job, match))
     return {"statuses": VALID_STATUSES, "applications": output}
@@ -50,6 +53,8 @@ def create_application(body: ApplicationCreate, user: User = Depends(get_current
     profile=db.query(CareerProfile).filter(CareerProfile.id==body.profile_id, CareerProfile.user_id==user.id).first()
     job=db.query(Job).filter(Job.id==body.job_id).first()
     if not profile or not job: raise HTTPException(404, "Profile or job not found")
+    if linkedin_opportunity(job.source,job.url):
+        raise HTTPException(409,"LinkedIn opportunities are excluded")
     if body.status not in VALID_STATUSES:
         raise HTTPException(400, "Invalid status")
     if body.tailoring_id is not None:

@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.core.config import settings
 from app.models.automation import AutomationRun, Notification, SavedSearch
 from app.models.enterprise import CareerPageWatch
@@ -185,7 +186,7 @@ def collect_saved_search_rows(
 
     if jobspipe_source.configured():
         # Prioritize the requested boards without spending credits on unrelated boards.
-        for source_key in ("linkedin", "indeed"):
+        for source_key in ("indeed",):
             for i in range(0, len(titles), 60):
                 tasks.append(
                     (f"JobsPipe / {jobspipe_source.MAJOR_BOARD_SOURCES[source_key]}",
@@ -272,7 +273,7 @@ def collect_saved_search_rows(
                         for row in batch
                         if _matches_titles(row, requested_titles)
                     ]
-                batch = [row for row in batch if in_saved_scope(row, search_name, location)]
+                batch = [row for row in batch if not linkedin_row(row) and in_saved_scope(row, search_name, location)]
                 rows.extend(batch)
                 totals[source]["jobs"] += len(batch)
                 if watch is not None:
@@ -329,7 +330,7 @@ def run_saved_search(
         CareerPageWatch.active.is_(True),
     ).all()
     collection = collection_override if collection_override is not None else collect_saved_search_rows(saved_search, watches)
-    unique_rows = collection["rows"]
+    unique_rows = [row for row in collection["rows"] if not linkedin_row(row)]
     source_counts = dict(
         sorted(
             Counter(row.get("source") or "Unknown" for row in unique_rows).items(),

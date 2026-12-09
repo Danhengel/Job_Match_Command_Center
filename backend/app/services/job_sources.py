@@ -16,6 +16,7 @@ from tenacity import (
     wait_exponential,
 )
 
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.core.config import settings
 from app.services.cache_service import get_json, set_json
 
@@ -690,6 +691,8 @@ def dedupe(rows):
         "Remotive": 5,
     }
     for row in rows:
+        if linkedin_row(row):
+            continue
         key = re.sub(
             r"\W+",
             " ",

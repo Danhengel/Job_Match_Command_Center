@@ -8,6 +8,7 @@ from fastapi.responses import Response
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.services.ai_resume import configured, create_ai_draft, DraftError, source_lines, local_resume_draft, FULL_DRAFT_PREFIXES
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -59,6 +60,8 @@ def queue(profile_id: int, score_floor: int = Query(70, ge=0, le=100),
     ).order_by(JobMatch.score.desc(), Job.id.desc()).all()
     items = []
     for job, match in rows:
+        if linkedin_opportunity(job.source,job.url):
+            continue
         existing = tracked.get(job.id)
         geography = location_bucket(job.location, job.remote, profile.home_location)
         if not existing and (geography == "outside" or (geography == "remote" and not profile.remote_preferred)):
@@ -91,6 +94,8 @@ def prepare(profile_id: int, job_id: int, user: User = Depends(get_current_user)
     if not row:
         raise HTTPException(404, "Matched job not found")
     job, match = row
+    if linkedin_opportunity(job.source,job.url):
+        raise HTTPException(409,"LinkedIn opportunities are excluded")
     if not job.active or job.verification_status in {"closed", "invalid_url", "expired", "stale"}:
         raise HTTPException(409, "Job is no longer active")
     geography = location_bucket(job.location, job.remote, profile.home_location)
@@ -128,6 +133,8 @@ def prepare(profile_id: int, job_id: int, user: User = Depends(get_current_user)
 
 def batch_candidate(job, match, profile, score_floor=70):
     """Draft only; salary/remote eligibility and live opening still need review."""
+    if linkedin_opportunity(getattr(job,"source",""),getattr(job,"url","")):
+        return False
     if not profile.salary_min or match.score < score_floor:
         return False
     if not job.active or job.verification_status in {"closed", "expired", "invalid_url", "stale"}:
@@ -156,7 +163,9 @@ def prepare_batch(profile_id: int, score_floor: int = Query(70, ge=55, le=100),
     candidates = []
     for job, match in rows:
         audit["stored"] += 1
-        if job.id in existing_ids:
+        if linkedin_opportunity(job.source,job.url):
+            audit["linkedin_excluded"] += 1
+        elif job.id in existing_ids:
             audit["already_tracked"] += 1
         elif match.score < score_floor:
             audit["below_match_threshold"] += 1
@@ -235,6 +244,8 @@ def ai_draft(profile_id: int, job_id: int, user: User = Depends(get_current_user
     if not row:
         raise HTTPException(404, "Matched job not found")
     job, match = row
+    if linkedin_opportunity(job.source,job.url):
+        raise HTTPException(409,"LinkedIn opportunities are excluded")
     if not job.active or job.verification_status in {"closed","expired","invalid_url","stale"}:
         raise HTTPException(409, "Job no longer active")
     if salary_status(job.salary, profile.salary_min or 0) == "below_floor":

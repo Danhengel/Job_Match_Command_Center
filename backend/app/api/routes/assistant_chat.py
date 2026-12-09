@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.user import User
@@ -35,6 +36,7 @@ def ask(body:Message,user:User=Depends(get_current_user),db:Session=Depends(get_
     now=datetime.utcnow()
     apps=db.query(Application,Job).join(Job,Application.job_id==Job.id).filter(
         Application.user_id==user.id,Application.profile_id==profile.id).all()
+    apps=[(a,j) for a,j in apps if a.status!="wishlist" or not linkedin_opportunity(j.source,j.url)]
     statuses=Counter(a.status for a,j in apps)
     tracked_ids={a.job_id for a,j in apps}
     all_matches=db.query(Job,JobMatch).join(JobMatch,JobMatch.job_id==Job.id).filter(
@@ -42,6 +44,7 @@ def ask(body:Message,user:User=Depends(get_current_user),db:Session=Depends(get_
     ).order_by(JobMatch.score.desc(),Job.last_seen.desc(),Job.id.desc()).all()
     candidates=[]
     for job,match in all_matches:
+        if linkedin_opportunity(job.source,job.url): continue
         if job.id in tracked_ids or job.verification_status in {"closed","stale","expired","invalid_url"}: continue
         pay=salary_status(job.salary,profile.salary_min or 0)
         if pay=="below_floor": continue

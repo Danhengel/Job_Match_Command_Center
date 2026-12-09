@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlsplit, parse_qs
 from fastapi.responses import JSONResponse
 from collections import Counter
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.services.ai_resume import source_lines, FULL_DRAFT_PREFIXES
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
@@ -77,6 +78,8 @@ def get_review(application_id:int,user:User=Depends(get_current_user),db:Session
 def approve(application_id:int,body:Approve,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
     app,profile,job,review=owned(db,user,application_id,True)
     if review and review.state=="user_confirmed": raise HTTPException(409,"Submission already recorded")
+    if linkedin_opportunity(job.source,job.url):
+        raise HTTPException(409,"LinkedIn opportunities are excluded")
     blocker=review_blocker(status=app.status,active=job.active,freshness=job.verification_status,
         floor=profile.salary_min or 0,salary=body.confirmed_base_salary,approved=body.reviewed,url=job.url)
     if blocker: raise HTTPException(409,blocker)
@@ -159,6 +162,8 @@ def browser_job_key(url):
 @router.get("/{application_id}/browser-package")
 def browser_package(application_id:int,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
     app,profile,job,review=owned(db,user,application_id)
+    if linkedin_opportunity(job.source,job.url):
+        raise HTTPException(409,"LinkedIn opportunities are excluded")
     if not review or review.state!="ready":
         raise HTTPException(409,"Approve this application before exporting a browser package")
     blocker=review_blocker(status=app.status,active=job.active,freshness=job.verification_status,

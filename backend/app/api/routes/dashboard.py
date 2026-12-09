@@ -1,12 +1,13 @@
 from datetime import datetime
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.db.session import get_db
 from app.core.security import get_current_user
 from app.models.user import User
 from app.models.profile import CareerProfile
 from app.models.resume import Resume
-from app.models.job import JobMatch
+from app.models.job import Job, JobMatch
 from app.models.application import Application
 from app.models.tailoring import TailoredResume
 
@@ -22,10 +23,13 @@ def dashboard(user: User = Depends(get_current_user), db: Session = Depends(get_
     for p in profiles:
         resumes=db.query(Resume).filter(Resume.profile_id==p.id).all(); all_resumes.extend(resumes)
         pdata.append({"id":p.id,"name":p.name,"completeness":completeness(p,resumes),"resume_count":len(resumes),"has_primary":any(r.is_primary for r in resumes),"best_resume_score":max([r.analysis_score or 0 for r in resumes],default=0)})
-    apps=db.query(Application).filter(Application.user_id==user.id).all()
+    app_rows=db.query(Application,Job).join(Job,Job.id==Application.job_id).filter(Application.user_id==user.id).all()
+    apps=[a for a,j in app_rows if a.status!="wishlist" or not linkedin_opportunity(j.source,j.url)]
     tailorings=db.query(TailoredResume).filter(TailoredResume.user_id==user.id).all()
     matches=[]
-    for p in profiles: matches += db.query(JobMatch).filter(JobMatch.profile_id==p.id).all()
+    for p in profiles:
+        matches += [m for m,j in db.query(JobMatch,Job).join(Job,Job.id==JobMatch.job_id).filter(JobMatch.profile_id==p.id).all()
+                    if not linkedin_opportunity(j.source,j.url)]
     status_counts={s:sum(1 for a in apps if a.status==s) for s in ["wishlist","applied","recruiter","interview","final","offer","accepted","rejected"]}
     due=[a for a in apps if a.next_action_at and a.next_action_at <= datetime.utcnow()]
     recent=sorted(all_resumes,key=lambda r:r.created_at,reverse=True)[:5]

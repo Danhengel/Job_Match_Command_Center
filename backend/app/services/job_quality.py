@@ -241,6 +241,8 @@ def row_quality(row: dict) -> int:
 def dedupe_rows(rows: list[dict]) -> list[dict]:
     best: dict[str, tuple[int, dict]] = {}
     for row in rows or []:
+        if linkedin_row(row):
+            continue
         if not row.get("title") or not row.get("company"):
             continue
         key = dedupe_key(row)
@@ -304,4 +306,5 @@ def source_domain(url: str) -> str:
     try:
         return (urlparse(url or "").hostname or "").lower()
     except ValueError:
-        return ""
+        return ""from app.services.source_exclusions import linkedin_opportunity, linkedin_row
+

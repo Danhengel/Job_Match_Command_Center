@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.api.routes import job_search_all
 from app.core.security import get_current_user
 from app.db.session import get_db
@@ -233,12 +234,13 @@ def active_matches(
             Job.active.is_(True),
         )
         .order_by(JobMatch.score.desc())
-        .limit(500)
         .all()
     )
 
     results = []
     for match, job in rows:
+        if linkedin_opportunity(job.source,job.url):
+            continue
         item = job_search_all.base_jobs.serialize_job(job, match)
         job_quality.enrich_serialized_result(
             item,

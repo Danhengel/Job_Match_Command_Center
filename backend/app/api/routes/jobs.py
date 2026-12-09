@@ -4,6 +4,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.enterprise import CareerPageWatch
@@ -680,14 +681,13 @@ def matches(
             Job.active.is_(True),
         )
         .order_by(JobMatch.score.desc())
-        .limit(300)
         .all()
     )
 
     return [
         serialize_job(job, match)
-        for match, job in rows
-    ]
+        for match, job in rows if not linkedin_opportunity(job.source,job.url)
+    ][:300]
 
 
 @router.get("/cache")

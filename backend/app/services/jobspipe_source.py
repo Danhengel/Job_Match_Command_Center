@@ -7,6 +7,7 @@ import os
 import requests
 from tenacity import retry, stop_after_attempt, wait_exponential
 
+from app.services.source_exclusions import linkedin_opportunity, linkedin_row
 from app.services.cache_service import get_json, set_json
 
 
@@ -19,7 +20,6 @@ HEADERS = {
 }
 MAJOR_BOARD_SOURCES = {
     "indeed": "Indeed",
-    "linkedin": "LinkedIn",
     "glassdoor": "Glassdoor",
     "ziprecruiter": "ZipRecruiter",
     "usajobs": "USAJOBS",
@@ -217,6 +217,9 @@ def jobs(
         for value in (sources or [])
         if str(value or "").strip()
     ]
+    normalized_sources=[s for s in normalized_sources if not linkedin_opportunity(s)]
+    if sources and not normalized_sources:
+        return []
     result_limit = max(1, min(int(limit or 25), 100))
     only_remote = remote_only(location)
     company_names = list(dict.fromkeys(n.strip() for n in (companies or []) if isinstance(n,str) and n.strip()))
@@ -297,6 +300,8 @@ def jobs(
                                     primary_source or next(iter(providers), "jobspipe"))
             if normalized_sources and collector_source not in normalized_sources:
                 continue
+            if linkedin_opportunity(collector_source,url) or linkedin_opportunity(primary_source):
+                continue
             display_source = source_label(collector_source)
             technologies = item.get("technology_slugs") or []
             if not isinstance(technologies, list):
@@ -363,8 +368,8 @@ def jobs(
     cache_sources = ",".join(normalized_sources) or "all"
     cache_titles = "|".join(value.lower() for value in titles)
     company_key=hashlib.sha256("\n".join(company_names).encode()).hexdigest() if company_names else "all"
-    return cached(
-        f"jobs:jobspipe:v5:{cache_sources}:{result_limit}:{paginate}:{cache_titles}:{cache_location}:{company_key}",
+    return [row for row in cached(
+        f"jobs:jobspipe:v6:{cache_sources}:{result_limit}:{paginate}:{cache_titles}:{cache_location}:{company_key}",
         load,
         3600,
-    )
+    ) if not linkedin_row(row)]
